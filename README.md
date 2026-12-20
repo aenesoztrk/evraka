@@ -60,7 +60,7 @@ Backend ilk açılışta `ADMIN_BOOTSTRAP_EMAIL` ve `ADMIN_BOOTSTRAP_PASSWORD` t
 npm test
 ```
 
-Mimari ve endpoint ayrıntıları için [docs/architecture.md](docs/architecture.md), [docs/api.md](docs/api.md) ve [docs/requirements.md](docs/requirements.md) dosyalarına bakın. IEEE raporunu kendi cümlelerinizle hazırlarken [docs/report-outline.md](docs/report-outline.md) kontrol listesini kullanabilirsiniz. Teknik içerik ve biçimlendirme başlangıcı için [docs/Evraqa_Teknik_Rapor_Taslagi.docx](docs/Evraqa_Teknik_Rapor_Taslagi.docx) hazırlanmıştır; grup üyeleri metni kendi anlatımları ve ekran görüntüleriyle son hâle getirmelidir.
+Mimari ve endpoint ayrıntıları için [docs/architecture.md](docs/architecture.md), [docs/api.md](docs/api.md) ve [docs/requirements.md](docs/requirements.md) dosyalarına bakın. IEEE raporunu kendi cümlelerinizle hazırlarken [docs/report-outline.md](docs/report-outline.md) kontrol listesini kullanabilirsiniz.
 
 ## Teknik notlar
 
