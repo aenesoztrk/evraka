@@ -31,8 +31,6 @@ const comparisonFields = [
   ["employer.phone", "Yetkili telefonu"],
 ];
 
-// OCR tek harf hatası yapabildiği için yalnızca serbest metin alanlarında yakın eşleşme kabul edilir.
-// Kimlik no, tarih, telefon ve gün sayısı gibi alanlar her zaman birebir aynı olmalıdır.
 const freeTextFields = new Set([
   "student.name", "student.department", "student.address", "company.name", "company.serviceArea",
   "company.address", "employer.name", "employer.title",

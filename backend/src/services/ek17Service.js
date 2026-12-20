@@ -7,8 +7,6 @@ import { AppError } from "../utils/AppError.js";
 import { toUtcCalendarDate } from "../utils/date.js";
 import { getPath, normalizeText } from "../utils/normalization.js";
 
-// Ek-17, bölümün paylaştığı "Staj Başvuru Listesi" Excel şablonudur. Dosya sıfırdan çizilmez;
-// şablonun kendisi açılıp yalnızca hücreleri doldurulur. Böylece kenarlıklar, dipnotlar ve sayfa düzeni aynen korunur.
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const templatePath = path.resolve(currentDirectory, "../../templates/ek17-template.xlsx");
 const sheetPath = "xl/worksheets/sheet1.xml";
@@ -25,7 +23,6 @@ function academicYearText(value) {
 }
 
 function departmentName(value) {
-  // Şablon başlığı "… MÜHENDİSLİĞİ BÖLÜMÜ" ile bittiği için bölüm adından bu kısım çıkarılır.
   return String(value ?? "").trim().replace(/\s*mühendisliği(\s+bölümü)?\s*$/iu, "").toLocaleUpperCase("tr-TR");
 }
 
@@ -40,7 +37,6 @@ function addressText(value) {
   return value.fullText || [value.neighborhood, value.street, value.buildingNo, value.apartmentNo, value.district, value.city].filter(Boolean).join(" ");
 }
 
-/** Tamamlanan bir başvuruyu Ek-17 satırına dönüştürür. Arayüzdeki önizleme de bu satırları kullanır. */
 export function ek17Row(application) {
   const data = application.manualData || {};
   const identityNo = String(getPath(data, "student.identityNo") ?? "").replace(/\D/g, "");
@@ -50,7 +46,6 @@ export function ek17Row(application) {
     ...splitFullName(getPath(data, "student.name")),
     studentNo: getPath(data, "student.studentNo"),
     identityNo,
-    // Dipnot: 99 ile başlayan numaralar yabancı uyrukludur ve uyruk bilgisinin yazılması gerekir.
     nationality: identityNo.startsWith("99") ? nationality || "Yabancı" : "",
     birthDate: getPath(data, "student.birthDate"),
     healthStatus: getPath(data, "student.healthStatus"),
@@ -63,7 +58,6 @@ export function ek17Row(application) {
   };
 }
 
-/** Liste tek bir bölüm ve öğretim yılı içindir; karışık seçim şablon başlığını yanlış yapar. */
 export function ek17Heading(applications) {
   if (!applications.length) throw new AppError("Ek-17 için en az bir tamamlanan başvuru seçin.", 422);
   const departments = new Map(applications.map((item) => {
@@ -81,7 +75,6 @@ function excelDate(value) {
   return date ? Math.round(date.getTime() / 86_400_000) + 25_569 : null;
 }
 
-/** Şablondaki bir hücre biçimini kopyalar; uzun metinler için satır kaydırma ve küçük punto ekler. */
 function addStyle($, baseIndex, { fontSize, wrap = false, horizontal } = {}) {
   const formats = $("cellXfs");
   const style = formats.children("xf").eq(baseIndex).clone();
@@ -120,7 +113,6 @@ function shiftRow($, row, offset) {
   $(row).children("c").each((_index, cell) => { $(cell).attr("r", $(cell).attr("r").replace(/\d+$/, String(number))); });
 }
 
-/** 17'den fazla öğrenci varsa dipnotları aşağı kaydırıp son öğrenci satırını çoğaltır. */
 function ensureCapacity($, count) {
   const extra = Math.max(0, count - templateCapacity);
   if (!extra) return 0;
@@ -155,7 +147,6 @@ export async function createEk17Workbook(applications, { preparer = {}, date = n
     company: addStyle($styles, 26, { fontSize: 8, wrap: true }),
   };
 
-  // Şablondaki tarih sütunları gg.aa.yyyy değerine dar gelip "####" gösterir.
   $('col[min="8"]').attr("width", "10.7");
   $('col[min="9"]').attr("max", "9").attr("width", "10.7").after('<col min="10" max="10" width="7.7109375" style="1" customWidth="1"/>');
 

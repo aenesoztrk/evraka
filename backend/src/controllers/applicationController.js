@@ -1,6 +1,6 @@
 import { Application } from "../models/Application.js";
 import { processDocumentUpload, refreshApplicationValidation } from "../services/documentService.js";
-import { assertRequiredQuestionsMapped, inspectGoogleForm, mappableFields, normalizeMapping } from "../services/googleFormService.js";
+import { assertRequiredQuestionsMapped, findOptionWarnings, inspectGoogleForm, mappableFields, normalizeMapping } from "../services/googleFormService.js";
 import { calculateInternshipDays } from "../utils/date.js";
 import { AppError } from "../utils/AppError.js";
 import { writeAudit } from "../utils/audit.js";
@@ -90,7 +90,6 @@ export async function updateSchedule(request, response) {
   response.json({ success: true, data: application });
 }
 
-/** Formun sorularını okur ve başlıklarından Ek-16 alanlarını önerir; kayıt yapmaz. */
 export async function previewGoogleForm(request, response) {
   const application = await findOwnedApplication(request.params.id, request.user);
   if (request.user.role !== "admin") application.assertStudentMutable();
@@ -109,7 +108,7 @@ export async function saveGoogleForm(request, response) {
   application.googleForm = { url: form.url, title: form.title, mapping };
   await application.save();
   await writeAudit(request, "GOOGLE_FORM_SAVED", { entityType: "Application", entityId: application._id });
-  response.json({ success: true, data: application.googleForm });
+  response.json({ success: true, data: application.googleForm, warnings: findOptionWarnings(form.questions, mapping, application.manualData || {}) });
 }
 
 export async function downloadDocument(request, response) {

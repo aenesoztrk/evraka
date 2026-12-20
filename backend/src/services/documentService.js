@@ -72,7 +72,6 @@ function mergeDeep(target, source) {
   return output;
 }
 
-/** Yeniden doğrulama sonucuna göre statüyü belirler. Tamamlanan kayıt yeniden açılmaz; öğrenci kilidi korunur. */
 export function resolveStatus({ wasCompleted, stage, ready }) {
   if (wasCompleted) return "completed";
   if (stage !== "final") return "uploaded";
@@ -84,7 +83,6 @@ export async function refreshApplicationValidation(application, { wasCompleted =
   application.comparisonReport = compareManualAndExtracted(application.manualData, application.extractedData || {}, { tolerant: usedOcr });
   if (application.stage === "final") {
     const currentUser = await User.findById(application.student).select("+identityNo");
-    // Manuel form henüz doldurulmadıysa belgeden okunan, o da yoksa hesaptaki öğrenci numarasıyla aranır.
     const studentNo = getPath(application.manualData, "student.studentNo")
       || getPath(application.extractedData, "student.studentNo")
       || currentUser?.studentNo;
@@ -95,7 +93,6 @@ export async function refreshApplicationValidation(application, { wasCompleted =
     application.readiness = Boolean(application.adminReview?.approved) || (validatorEngine.isReady(application.validationReport) && !blockingComparison);
   } else {
     application.validationReport = midtermReport(application.extractionMeta);
-    // Ön kontrol yalnızca dosyayı denetler; belge final analizinden geçmeden teslime hazır sayılmaz.
     application.readiness = false;
   }
   application.status = resolveStatus({ wasCompleted, stage: application.stage, ready: application.readiness });

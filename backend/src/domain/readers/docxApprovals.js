@@ -5,9 +5,6 @@ import { normalizeText } from "../../utils/normalization.js";
 import { createOcrWorker } from "../../utils/ocr.js";
 import { stampTextDetected } from "./approvalLayout.js";
 
-// Word belgesinde imza ve kaşe hücreye resim ya da metin olarak eklenir. Onay hücreleri belge XML'inden
-// bulunur; hücredeki resim sayısı ve etiket dışındaki metin değerlendirilir.
-
 async function imageHasStampText(buffers) {
   const worker = await createOcrWorker();
   try {
@@ -43,7 +40,6 @@ export async function analyzeDocxApprovals(buffer) {
   const images = (await Promise.all(employer.imageIds.map((id) => archive.file(`word/${String(targets.get(id)).replace(/^\/?(?:word\/)?/, "")}`)?.async("nodebuffer")))).filter(Boolean);
   meta.employerStampSignal = stampTextDetected(contents) || images.length > 1 || (images.length === 1 && await imageHasStampText(images));
   meta.employerSignatureSignal = employer.drawings > 0 || contents.some((line) => !stampTextDetected([line]) && !/\d/.test(line));
-  // Yalnızca kaşe resmi varsa ve başka işaret yoksa imza kanıtlanmış sayılmaz; yönetici uyarılır.
   meta.employerSignatureUncertain = images.length === 1 && meta.employerStampSignal && !stampTextDetected(contents);
 
   for (const cell of cells.filter((item) => item !== employer && /imza\s*:?/.test(item.text))) {

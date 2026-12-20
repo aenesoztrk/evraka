@@ -96,3 +96,21 @@ test("görsel analiz yapılamayan dosyada beyan yalnızca uyarıyla kabul edilir
   assert.equal(approvals({ approvalAnalysisAvailable: false }, { employer: { signaturePresent: true, stampPresent: true } }).status, "warning");
   assert.equal(approvals({ approvalAnalysisAvailable: false }).status, "error");
 });
+
+test("telefonda +90 ve 10 haneyi zorunlu tutar", () => {
+  const status = (phone) => new ContactRule().validate({ data: {
+    student: { email: "a@b.com", phone }, company: { email: "a@b.com", phone: "+902623112233" }, employer: { email: "a@b.com", phone: "0533 222 11 00" },
+  } }).status;
+  for (const valid of ["+90 532 412 34 56", "0532 412 34 56", "+49 1512 3456789"]) assert.equal(status(valid), "success", valid);
+  for (const invalid of ["+90 532 412 34", "+90 532 412 34 5678", "+90 012 345 67 89", ""]) assert.equal(status(invalid), "error", invalid);
+});
+
+test("adres bileşenlerini ve sırasını denetler", () => {
+  const check = (address) => new AddressRule().validate({ data: { student: { address }, company: { address: "Cumhuriyet Mah. Teknoloji Cad. No: 8 Başiskele / Kocaeli" } } });
+  for (const valid of [
+    "Yenidoğan Mah. Gül Sok. Bina No: 12 Daire No: 4 İzmit / Kocaeli", "Yenidoğan Mah. Gül Sok. No: 12 D: 4 İzmit/Kocaeli", "Yenidoğan Mah. Gül Sok. No: 12/4 İzmit / Kocaeli",
+    "Yenidoğan Mahallesi, Gül Sokak, No:12, Daire:4, İzmit/Kocaeli",
+  ]) assert.equal(check(valid).status, "success", `${valid}: ${check(valid).message}`);
+  assert.match(check("İzmit / Kocaeli Daire No: 4 Bina No: 12 Gül Sok. Yenidoğan Mah.").message, /sırasıyla yazılmalıdır/);
+  assert.equal(check("Tepebaşı / Eskişehir").message, "İkametgâh adresinde eksik: Mahalle, Cadde/Sokak, Bina No, Daire No.");
+});

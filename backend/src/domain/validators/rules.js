@@ -1,6 +1,6 @@
 import { ValidationRule } from "./ValidationRule.js";
 import { calculateInternshipDays, daysBetween, toUtcCalendarDate } from "../../utils/date.js";
-import { getPath, normalizeDate, normalizePhone, normalizeText, toComparable } from "../../utils/normalization.js";
+import { getPath, isValidPhone, normalizeText, toComparable } from "../../utils/normalization.js";
 
 function fullAddress(value) {
   if (!value || typeof value !== "object") return value;
@@ -64,30 +64,48 @@ export class ContactRule extends ValidationRule {
     const errors = [];
     for (const [path, label] of contacts) {
       const email = String(getPath(data, `${path}.email`) ?? "");
-      const phone = normalizePhone(getPath(data, `${path}.phone`));
+      const phone = getPath(data, `${path}.phone`);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push(`${label} e-posta biçimi geçersiz.`);
-      if (!/^\d{8,15}$/.test(phone)) errors.push(`${label} telefonu ülke koduyla birlikte geçerli biçimde olmalıdır.`);
+      if (!isValidPhone(phone)) errors.push(`${label} telefonu +90 xxx xxx xx xx biçiminde olmalıdır.`);
     }
     return errors.length ? this.result("error", errors.join(" "), "student.emailPhone") : this.result("success", "E-posta ve telefon biçimleri uygun.");
   }
+}
+
+const addressParts = [
+  { label: "Mahalle", pattern: /\bmah|\bosb\b|organize sanayi|sanayi sitesi/g },
+  { label: "Cadde/Sokak", pattern: /sok|cad|\bcd\b|\bsk\b|bulvar|\bblv\b|\bbulv\b|asfalt|\byolu?\b|meydan/g },
+  { label: "Bina No", pattern: /(?<!daire )(?<!d )\bno\s*\d+/g },
+  { label: "Daire No", pattern: /\b(?:daire|d)\b\.?\s*(?:no\s*)?\d+|(?<=\bno\s*\d+[a-z]?\s*)\/\s*\d+/g, studentOnly: true },
+  { label: "İlçe/İl", pattern: /[a-z]{3,}\s*\/\s*[a-z]{3,}/g },
+];
+
+function checkAddress(value, isStudent) {
+  const address = normalizeText(String(fullAddress(value) ?? "").replace(/[:,]/g, " "));
+  const missing = [];
+  let ordered = true;
+  let cursor = 0;
+  for (const { label, pattern, studentOnly } of addressParts) {
+    if (studentOnly && !isStudent) continue;
+    const positions = [...address.matchAll(pattern)].map((match) => match.index);
+    const next = positions.find((position) => position >= cursor);
+    if (!positions.length) missing.push(label);
+    else if (next === undefined) ordered = false;
+    else cursor = next;
+  }
+  return { missing, ordered };
 }
 
 export class AddressRule extends ValidationRule {
   constructor() { super("ADDRESS", "Adres alanları"); }
   validate({ data }) {
     const errors = [];
-    for (const [path, label, apartmentRequired] of [["student.address", "İkametgâh", true], ["company.address", "Kurum", false]]) {
-      const address = normalizeText(fullAddress(getPath(data, path)));
-      // Bulvar, asfalt, yol ve meydan da cadde/sokak yerine geçen yol türleridir.
-      const hasStreet = /sok|cad|\bcd\b|\bsk\b|bulvar|\bblv\b|\bbulv\b|asfalt|\byolu?\b|meydan/.test(address);
-      // Organize sanayi bölgeleri ve sanayi siteleri mahalle yerine geçer.
-      const hasNeighborhood = address.includes("mah") || /\bosb\b|organize sanayi|sanayi sitesi/.test(address);
-      const hasBuilding = /(?:bina\s*)?no\s*\d+/i.test(address);
-      const hasApartment = /daire\s*(?:no\s*)?\d+/i.test(address);
-      const hasLocation = /[a-z]{3,}\s*\/\s*[a-z]{3,}/i.test(address) || address.split(" ").length >= 8;
-      if (!(hasNeighborhood && hasStreet && hasBuilding && (!apartmentRequired || hasApartment) && hasLocation)) errors.push(`${label} adresi Mahalle, Cadde/Sokak, Bina No${apartmentRequired ? ", Daire No" : ""}, İlçe/İl bilgilerini tam içermelidir.`);
+    for (const [path, label, isStudent] of [["student.address", "İkametgâh", true], ["company.address", "Kurum", false]]) {
+      const { missing, ordered } = checkAddress(getPath(data, path), isStudent);
+      if (missing.length) errors.push(`${label} adresinde eksik: ${missing.join(", ")}.`);
+      if (!ordered) errors.push(`${label} adresi Mahalle, Cadde/Sokak, Bina No${isStudent ? ", Daire No" : ""}, İlçe/İl sırasıyla yazılmalıdır.`);
     }
-    return errors.length ? this.result("error", errors.join(" "), "student.address") : this.result("success", "Öğrenci ve kurum adresleri gerekli bileşenleri içeriyor.");
+    return errors.length ? this.result("error", errors.join(" "), "student.address") : this.result("success", "Öğrenci ve kurum adresleri tam ve doğru sırada.");
   }
 }
 
@@ -108,7 +126,6 @@ export class AcademicDateRule extends ValidationRule {
     if (match && startDate && endDate) {
       const firstYear = Number(match[1]);
       const lastYear = Number(match[2]);
-      // Öğretim yılı eylülde başlar; yaz stajları izleyen eylül sonuna kadar aynı öğretim yılına sayılır.
       const yearStart = new Date(Date.UTC(firstYear, 8, 1));
       const yearEnd = new Date(Date.UTC(lastYear, 8, 30));
       if (startDate < yearStart || endDate > yearEnd) issues.push(`Staj tarihleri ${firstYear}-${lastYear} öğretim yılıyla uyumlu değildir.`);
@@ -138,7 +155,6 @@ export class EmployerApprovalRule extends ValidationRule {
   constructor() { super("APPROVALS", "İmza ve onay alanları"); }
   validate({ data, extractionMeta = {} }) {
     const analyzed = Boolean(extractionMeta.approvalAnalysisAvailable);
-    // Kutuların yeri etiketlerden bulunduysa sonuç kesindir; sabit sayfa oranlarıyla ölçüldüyse yalnızca uyarı üretir.
     const located = analyzed && extractionMeta.approvalLayout !== "fixed-regions";
     const errors = [];
     const warnings = [];
@@ -158,7 +174,6 @@ export class EmployerApprovalRule extends ValidationRule {
     ]) {
       if (analyzed && extractionMeta[signal]) continue;
       const declared = Boolean(getPath(data, path));
-      // Öğrencinin "var" beyanı belgedeki eksik imza veya kaşenin yerine geçmez.
       if (located) errors.push(`İşveren ${label} belgede algılanamadı.`);
       else if (declared) warnings.push(`İşveren ${label} beyan edildi ancak bu dosyada otomatik doğrulanamadı; yönetici kontrol etmelidir.`);
       else errors.push(`İşveren ${label} bulunmalıdır.`);

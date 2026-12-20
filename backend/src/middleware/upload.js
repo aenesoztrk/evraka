@@ -20,7 +20,6 @@ const datasetMimeTypes = new Set([
 
 export const maxDatasetFiles = 20;
 
-// Multer dosya adını latin1 olarak çözer; Türkçe karakterler "BasÌ§vuru" gibi bozulur.
 export function decodeFileName(name) {
   const value = String(name ?? "");
   const decoded = Buffer.from(value, "latin1").toString("utf8");

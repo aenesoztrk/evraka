@@ -22,3 +22,7 @@ test("başlangıç ve bitiş günlerini dahil, resmi tatili hariç sayar", () =>
   assert.equal(calculateInternshipDays("2027-06-21", "2027-07-16", [1, 2, 3, 4, 5]), 19);
   assert.equal(calculateInternshipDays("2027-07-05", "2027-07-05", [1, 2, 3, 4, 5]), 1);
 });
+
+test("2025 dinî bayram günlerini iş gününden düşer", () => {
+  assert.equal(calculateInternshipDays("2025-06-02", "2025-06-13"), 8);
+});

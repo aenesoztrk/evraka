@@ -259,7 +259,6 @@ const reportTemplate = () => {
   const validation = application?.validationReport || [];
   const comparison = application?.comparisonReport || [];
   const combined = [
-    // Eski kayıtlarda saklanan "Vize dosya kontrolü" başlığı da sade adıyla gösterilir.
     ...validation.map(item => ({ title: item.code === "MIDTERM_FILE" ? "Dosya kontrolü" : item.title, message: item.message, status: item.status })),
     ...comparison.filter(item => item.status !== "match" && item.status !== "missing-both").map(item => ({ title: `${item.label} karşılaştırması`, message: `Form: ${displayValue(item.manual)} · Belge: ${displayValue(item.extracted)}${item.status === "similar" ? " · OCR yakın eşleşme buldu" : ""}`, status: isFinal && ["mismatch", "missing-document", "missing-manual"].includes(item.status) ? "error" : "warning" })),
   ];
@@ -267,7 +266,6 @@ const reportTemplate = () => {
   const isAdmin = state.role === "admin";
   const fileAccepted = !isFinal && validation.length > 0 && validation.every(item => item.status === "success");
   const badge = isFinal ? (application?.readiness ? "Teslime hazır" : "Düzeltme gerekli") : fileAccepted ? "Dosya uygun" : "Analiz bekleniyor";
-  // Skor tüm kontrollerden hesaplanır: kurallar + form/belge alan karşılaştırmaları.
   const success = validation.filter(item => item.status === "success").length + comparison.filter(item => item.status === "match").length;
   const warning = combined.filter(item => item.status === "warning").length;
   const error = combined.filter(item => item.status === "error").length;
@@ -864,6 +862,7 @@ async function saveFormMapping(button) {
     state.formInspection = null;
     showToast("Google Form eşleştirmesi kaydedildi.");
     renderDashboardPage("form");
+    if (response.warnings?.length) showAlert("Bazı sorular boş kalacak", `${response.warnings.join(" ")} Eşleştirme kaydedildi; form sahibinden bu seçeneği eklemesini isteyebilirsin.`);
   } catch (error) {
     button.disabled = false;
     showAlert("Eşleştirme kaydedilemedi", error.message);
@@ -965,7 +964,6 @@ function closeDocumentPreview() {
   if (documentPreviewUrl) {
     const url = documentPreviewUrl;
     documentPreviewUrl = null;
-    // Yeni sekmede açılan önizleme yüklenebilsin diye adres hemen geçersiz kılınmaz.
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 }
@@ -1062,7 +1060,6 @@ function showToast(message, icon = "✓") {
   setTimeout(() => toast.remove(), 3150);
 }
 
-/** Kapatılana kadar ekranda kalan pop-up. Alan istenirse girilen metni, aksi hâlde true döndürür. */
 function openDialog({ title, message, confirmText = "Tamam", cancelText = "", label = "", placeholder = "", value = "", minLength = 0, kicker = "UYARI" }) {
   document.querySelector("#app-dialog")?.remove();
   const backdrop = document.createElement("div");
@@ -1083,7 +1080,6 @@ function openDialog({ title, message, confirmText = "Tamam", cancelText = "", la
 const showAlert = (title, message) => openDialog({ title, message });
 const askInput = options => openDialog({ cancelText: "Vazgeç", kicker: "BİLGİ GEREKLİ", ...options });
 
-/** Mühendis sayısı 5'in altındaysa mezun olunan bölümü soran uyarı kutusu. */
 async function askEngineerDepartment() {
   const count = Number(document.querySelector("[name='company.engineerCount']")?.value);
   const input = document.querySelector("[name='company.engineerDepartment']");

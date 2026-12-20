@@ -77,7 +77,6 @@ function matchingSpec(line, specs) {
   return specs.find((spec) => spec.aliases.some((alias) => lineMatchesAlias(line, alias)));
 }
 
-/** Bir tablo hücresindeki etiketin hangi alana ait olduğunu bulur; "Adı" ile "Adı Soyadı" karışmasın diye en yakın etiket seçilir. */
 export function findFieldSpec(label, sectionName) {
   const text = normalizeText(String(label ?? "").split("\n")[0].length > 3 ? label : String(label ?? "").replace(/\n/g, " "));
   let best = null;
@@ -199,8 +198,6 @@ function assignSection(result, sectionName, lines) {
   if (sectionName === "company" || sectionName === "employer") {
     const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];
     const phone = text.match(/(?:\+?\d{1,3}|0)?[\s().-]*\d{3}[\s().-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}/)?.[0];
-    // Etiketin altındaki değer bulunduysa korunur; bölümdeki ilk e-posta/telefon benzeri metin
-    // (ör. kaşedeki vergi numarası) yalnızca alan boş kaldığında kullanılır.
     if (email && !result[sectionName]?.email) setPath(result, `${sectionName}.email`, email);
     if (phone && !result[sectionName]?.phone) setPath(result, `${sectionName}.phone`, phone);
   }
@@ -292,11 +289,6 @@ export function parseTableRows(rows) {
   return result;
 }
 
-// --- Yapışık etiketleri ayırma -------------------------------------------------
-// Bazı PDF'lerde (ör. Word'den dışa aktarılan EK-16) tablo hücreleri metne boşluksuz aktarılır:
-// "ADI SOYADIAhmet Yılmaz", "DOĞUM TARİHİ12.05.2002ÖĞRETİM YILI2025 - 2026".
-// Ayrıştırıcı etiketin kendi satırında olmasını beklediği için bilinen etiketler önce ayrı satırlara alınır.
-
 const turkishLetterClasses = { a: "aâAÂ", c: "cçCÇ", g: "gğGĞ", i: "iıİIîÎ", o: "oöOÖ", s: "sşSŞ", u: "uüûUÜÛ" };
 const labelSuffix = String.raw`(?:\s*\?)?(?:\s*\(\s*E\s*/\s*H\s*\))?(?:\s*-?\s*\(\s*\*+\s*\))?`;
 const labelPhrases = [
@@ -320,18 +312,15 @@ const isUpper = (character) => isLetter(character) && character === character.to
 const isLower = (character) => isLetter(character) && character === character.toLocaleLowerCase("tr");
 
 function isGluedLabel(text, offset, label) {
-  // Etiket büyük harfle başlamalı ve bir kelimenin ortasında olmamalı ("Kadıköy" içindeki "adı" gibi).
   if (!isUpper(label[0])) return false;
   if (isUpper(text[offset - 1])) return false;
   const next = text[offset + label.length];
   const afterNext = text[offset + label.length + 1];
   const lastLetter = label.at(-1);
   if (isLower(next)) {
-    // "Adresiik@firma.com", "Web Adresiwww.firma.com" gibi küçük harfle başlayan değerler.
     const token = text.slice(offset + label.length).split(/\s/)[0];
     return token.includes("@") || /^(?:www\.|https?:)/i.test(token);
   }
-  // "ADIYAMAN" içindeki "ADI" ayrılmaz; "SOYADIAhmet" ayrılır.
   if (isUpper(lastLetter) && isUpper(next) && isUpper(afterNext)) return false;
   return true;
 }

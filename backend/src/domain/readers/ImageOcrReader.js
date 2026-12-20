@@ -14,7 +14,6 @@ async function calculateInkRatio(buffer, leftRatio, topRatio, widthRatio, height
   const width = Math.max(1, Math.min(metadata.width - left, Math.floor(metadata.width * widthRatio)));
   const height = Math.max(1, Math.min(metadata.height - top, Math.floor(metadata.height * heightRatio)));
   const { data, info } = await image.extract({ left, top, width, height }).raw().toBuffer({ resolveWithObject: true });
-  // Maskelenen alanlar (ör. kaşe yazısı) imza mürekkebi sayılmaz.
   const masked = (x, y) => masks.some((box) => {
     const pixelX = (left + x) / metadata.width;
     const pixelY = (top + y) / metadata.height;
@@ -32,7 +31,6 @@ async function calculateInkRatio(buffer, leftRatio, topRatio, widthRatio, height
       }
     }
   }
-  // Bölge boyunca uzanan düz çizgiler tablo kenarlarıdır; imza veya kaşe mürekkebi sayılmaz.
   const ruleColumn = (x) => ignoreRuleLines && columnTotals[x] > info.height * 0.6;
   const ruleRow = (y) => ignoreRuleLines && rowTotals[y] > info.width * 0.6;
   let count = 0;
@@ -47,7 +45,6 @@ const regionArgs = (region) => [region.left, region.top, region.right - region.l
 
 async function analyzeLocatedRegions(buffer, layout) {
   const ink = (region, masks = []) => (region ? calculateInkRatio(buffer, ...regionArgs(region), { masks, ignoreRuleLines: true }) : Promise.resolve(0));
-  // Harf uzantıları ve kenar yumuşatması maskenin dışına taşmasın diye kaşe yazısı kutuları biraz genişletilir.
   const stampBoxes = (layout.employerTextBoxes || [])
     .filter((box) => !layout.employerSignatureText?.includes(box.text))
     .map((box) => ({ left: box.left - 0.004, right: box.right + 0.004, top: box.top - 0.004, bottom: box.bottom + 0.005 }));
@@ -59,7 +56,6 @@ async function analyzeLocatedRegions(buffer, layout) {
     approvalAnalysisAvailable: true,
     approvalLayout: "pdf-text-positions",
     approvalRegions: { studentInk, advisorInk, employerInk, employerSignatureInk },
-    // Konumu bilinen kutularda tablo çizgileri ayıklandığı için eşikler sabit bölgelere göre düşüktür.
     studentApprovalSignal: Boolean(layout.student) && studentInk > 0.01,
     advisorApprovalSignal: Boolean(layout.advisor) && advisorInk > 0.01,
     employerSignatureSignal: Boolean(layout.employerSignatureText?.length) || employerSignatureInk > 0.004,
@@ -85,16 +81,12 @@ export async function analyzeApprovalRegions(buffer, { continuationPage = false,
     studentApprovalSignal: studentInk > 0.026,
     advisorApprovalSignal: advisorInk > 0.026,
     employerSignatureSignal: employerInk > 0.024,
-    // Printed table borders and labels can create roughly 8% dark pixels in this
-    // region. A stamp is substantially denser, so keep its threshold separate
-    // from the signature threshold to avoid treating printed text as a stamp.
     employerStampSignal: employerInk > 0.12,
   };
 }
 
 export function mergeApprovalMeta(items) {
   const analyzed = items.filter((item) => item?.approvalAnalysisAvailable);
-  // Kutuların gerçek yeri bir sayfada bulunduysa, diğer sayfalardaki sabit oran tahminleri dikkate alınmaz.
   const located = analyzed.filter((item) => item.approvalLayout !== "fixed-regions");
   const available = located.length ? located : analyzed;
   if (!available.length) return { approvalAnalysisAvailable: false };
@@ -112,10 +104,6 @@ export function mergeApprovalMeta(items) {
 
 const average = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined);
 
-/**
- * Taranmış sayfaları okur. Önce tablo hücreleri tek tek okunur; tablo bulunamazsa
- * sayfanın tamamı düz metin olarak OCR'dan geçirilir.
- */
 export async function readScannedPages(pages) {
   const worker = await createOcrWorker();
   try {

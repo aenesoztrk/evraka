@@ -1,6 +1,5 @@
 import sharp from "sharp";
 
-// Taranmış sayfayı OCR'a hazırlar: boyutu eşitler, eğikliği düzeltir, gölgeyi temizler ve tablo hücrelerini bulur.
 const pageWidth = 1700;
 const darkThreshold = 170;
 
@@ -14,7 +13,6 @@ async function rawGrey(pipeline) {
 
 const fromRaw = (page) => sharp(page.data, { raw: { width: page.width, height: page.height, channels: 1 } });
 
-/** Her bölgeyi kendi arka plan parlaklığına bölerek telefon fotoğraflarındaki gölgeyi giderir. */
 async function flattenLighting(page) {
   const background = await rawGrey(sharp(await fromRaw(page).resize({ width: 106 }).blur(4).png().toBuffer()).resize(page.width, page.height, { fit: "fill", kernel: "cubic" }));
   const data = Buffer.alloc(page.data.length);
@@ -22,7 +20,6 @@ async function flattenLighting(page) {
   return { ...page, data };
 }
 
-/** Satırların en belirgin göründüğü açıyı arar (yatay izdüşüm yöntemi). */
 async function estimateSkew(page) {
   const small = await rawGrey(sharp(await fromRaw(page).resize({ width: 850 }).png().toBuffer()));
   const points = [];
@@ -60,7 +57,6 @@ export async function preparePage(buffer, { deskew = true } = {}) {
   return page;
 }
 
-/** Uzun yatay ve dikey koyu çizgileri (tablo kenarları) işaretler. */
 function lineMask({ data, width, height }) {
   const mask = new Uint8Array(width * height);
   const scan = (outer, inner, minimum, offset) => {
@@ -84,7 +80,6 @@ function lineMask({ data, width, height }) {
   return mask;
 }
 
-/** Çizgi kenarlarındaki yumuşatılmış pikseller mürekkep sayılmasın diye maskeyi 3 piksel genişletir. */
 function widen({ lines, width, height }) {
   const margin = 3;
   const zone = new Uint8Array(lines);
@@ -97,7 +92,6 @@ function widen({ lines, width, height }) {
   return zone;
 }
 
-/** Çizgilerle çevrili kapalı alanları (hücreleri) bulur; birleştirilmiş hücreler kendiliğinden tek alan olur. */
 function findCells({ lines, width, height }) {
   const visited = new Uint8Array(lines);
   const stack = new Int32Array(width * height);
@@ -131,14 +125,12 @@ function findCells({ lines, width, height }) {
     cells.push({ left, top, right: right + 1, bottom: bottom + 1, area });
   }
   const contains = (outer, inner) => outer !== inner && inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
-  // Kaşe çerçevesi gibi başka bir hücrenin içindeki kutular ayrı hücre sayılmaz.
   const size = (cell) => (cell.right - cell.left) * (cell.bottom - cell.top);
   return cells
     .filter((cell) => (cell.area + cells.filter((inner) => contains(cell, inner)).reduce((sum, inner) => sum + size(inner), 0)) / size(cell) >= 0.5)
     .filter((cell, _index, kept) => !kept.some((other) => contains(other, cell)));
 }
 
-/** Hücreleri yukarıdan aşağıya satırlara, satır içinde soldan sağa dizer. */
 export function groupRows(cells) {
   const rows = [];
   for (const cell of [...cells].sort((first, second) => first.top - second.top || first.left - second.left)) {
@@ -149,7 +141,6 @@ export function groupRows(cells) {
   return rows.map((row) => row.cells.sort((first, second) => first.left - second.left));
 }
 
-/** Bölgedeki koyu piksel oranı; tablo çizgileri ve maskelenen kutular sayılmaz. */
 export function inkRatio(page, region, masks = []) {
   const left = Math.max(0, Math.round(region.left));
   const right = Math.min(page.width, Math.round(region.right));
@@ -168,7 +159,6 @@ export function inkRatio(page, region, masks = []) {
   return ink / ((right - left) * (bottom - top));
 }
 
-/** Hücredeki mürekkebi çevreleyen alanı kesip OCR için büyütür. Boş hücrede null döner. */
 export async function cropCell(page, cell, { scale = 2 } = {}) {
   let left = cell.right, right = cell.left, top = cell.bottom, bottom = cell.top, count = 0;
   for (let y = cell.top + 3; y < cell.bottom - 3; y += 1) {
@@ -196,7 +186,6 @@ export async function cropCell(page, cell, { scale = 2 } = {}) {
 
 export const pageToPng = (page) => fromRaw(page).withMetadata({ density: 200 }).png().toBuffer();
 
-/** Numaralı küçük kareleri bulur ve içi en dolu olanın sırasını (1–6) döndürür; emin değilse null. */
 export function readCheckedBox(page, cell) {
   const visited = new Set();
   const boxes = [];
@@ -239,7 +228,6 @@ export function readCheckedBox(page, cell) {
     return total ? dark / total : 0;
   });
   const ranked = [...fills].sort((first, second) => second - first);
-  // Tek bir kutu belirgin biçimde dolu olmalı; hiç ya da birden fazla işaret varsa tahmin yürütülmez.
   if (ranked[0] < 0.12 || ranked[1] > ranked[0] * 0.5) return null;
   return fills.indexOf(ranked[0]) + 1;
 }

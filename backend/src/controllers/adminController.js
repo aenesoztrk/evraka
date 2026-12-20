@@ -22,7 +22,6 @@ export async function dashboardStats(_request, response) {
   response.json({ success: true, data: { total, completed, reviewing, error, students, datasets } });
 }
 
-/** Liste ve CSV çıktısı aynı filtreleri kullanır. */
 function applicationFilter(query) {
   const filter = {};
   if (query.status) filter.status = String(query.status);
@@ -114,7 +113,6 @@ export async function datasetHistory(_request, response) {
 
 export async function datasetBatchRecords(request, response) {
   const records = await DatasetRecord.find({ importBatch: request.params.batch })
-    // Alt alanlar tek tek seçilir; "sourceFile" seçilirse gizli dosya içeriği (data) de gelir.
     .select("studentNo name department academicYear email createdAt sourceFile.originalName sourceFile.mimeType sourceFile.size sourceFile.sha256 sourceFile.stored")
     .sort({ studentNo: 1 });
   if (!records.length) throw new AppError("Veri seti aktarımı bulunamadı.", 404);
@@ -157,7 +155,6 @@ export async function completeApplication(request, response) {
   if (application.stage !== "final") throw new AppError("Başvuru tamamlanmadan önce final OCR ve doğrulama aşamasından geçirilmelidir.", 409);
   if (!application.readiness) throw new AppError("Başvuru doğrulama kontrollerini geçmeden tamamlanamaz.", 409);
   if (!application.googleForm?.url || !application.googleForm?.mapping?.length) throw new AppError("Başvuru tamamlanmadan önce öğrenci Google Form bağlantısını ve alan eşlemesini kaydetmelidir.", 409);
-  // Önceki denemede gönderim başarılı olup kayıt yarım kaldıysa form ikinci kez doldurulmaz.
   if (!application.googleForm.submittedAt) {
     try {
       const result = await submitGoogleForm(application.googleForm, application);
@@ -178,7 +175,6 @@ export async function completeApplication(request, response) {
   response.json({ success: true, data: application });
 }
 
-/** Yönetici, OCR'ın okuyamadığı belgeyi gözle inceleyip gerekçe yazarak onaylar. */
 export async function approveApplication(request, response) {
   const application = await Application.findById(request.params.id);
   if (!application) throw new AppError("Başvuru bulunamadı.", 404);

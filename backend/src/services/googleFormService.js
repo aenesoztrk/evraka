@@ -1,5 +1,5 @@
 import { AppError } from "../utils/AppError.js";
-import { getPath, normalizeDate, normalizeText } from "../utils/normalization.js";
+import { formatPhone, getPath, normalizeDate, normalizeText } from "../utils/normalization.js";
 
 const formHosts = new Set(["docs.google.com", "forms.gle"]);
 
@@ -7,7 +7,6 @@ export const questionTypes = Object.freeze({
   0: "short", 1: "paragraph", 2: "choice", 3: "dropdown", 4: "checkbox", 5: "scale", 7: "grid", 9: "date", 10: "time", 13: "file",
 });
 
-/** Formdaki sorularla eşleştirilebilen Ek-16 alanları. Arayüzdeki seçim listesi de buradan gelir. */
 export const mappableFields = Object.freeze([
   ["student.name", "Ad soyad"], ["student.firstName", "Ad"], ["student.lastName", "Soyad"],
   ["student.studentNo", "Öğrenci no"], ["student.identityNo", "Kimlik no"], ["student.nationality", "Uyruk"],
@@ -16,10 +15,11 @@ export const mappableFields = Object.freeze([
   ["student.previousInternshipDays", "Önceki staj günü"], ["student.healthStatus", "Sağlık yardım statüsü"],
   ["company.name", "Kurum adı"], ["company.serviceArea", "Hizmet alanı"], ["company.address", "Kurum adresi"],
   ["company.email", "Kurum e-posta"], ["company.phone", "Kurum telefon"], ["company.fax", "Kurum faks"], ["company.website", "Kurum web adresi"],
-  ["company.startDate", "Staj başlangıç tarihi"], ["company.endDate", "Staj bitiş tarihi"], ["company.internshipDays", "Staj gün sayısı"],
+  ["company.startDate", "Staj başlangıç tarihi"], ["company.endDate", "Staj bitiş tarihi"], ["company.dateRange", "Staj başlangıç – bitiş tarihleri"], ["company.internshipDays", "Staj gün sayısı"],
   ["company.employeeCount", "Çalışan sayısı"], ["company.engineerCount", "Mühendis sayısı"], ["company.engineerDepartment", "Mühendisin bölümü"],
   ["company.abroad", "Yurtdışı stajı mı"], ["company.weekendWork", "Hafta sonu çalışılıyor mu"], ["company.paid", "Ücret alıyor mu"],
   ["employer.name", "İşveren / yetkili"], ["employer.title", "Yetkili görevi"], ["employer.email", "Yetkili e-posta"], ["employer.phone", "Yetkili telefon"],
+  ["application.documentType", "Teslim edilen evrak (Ek-16)"], ["application.submissionDate", "Form teslim tarihi (gönderim günü)"],
 ].map(([path, label]) => Object.freeze({ path, label })));
 
 const mappablePaths = new Set(mappableFields.map((field) => field.path));
@@ -55,7 +55,6 @@ async function googleFetch(url, options = {}) {
 
 const isRedirect = (status) => status >= 300 && status < 400;
 
-/** Yönlendirmeleri tek tek izler; yalnızca Google Forms adreslerine gidilmesine izin verir. */
 async function loadFormPage(value) {
   let url = viewUrl(String(value).trim());
   for (let step = 0; step < 6; step += 1) {
@@ -75,7 +74,14 @@ async function loadFormPage(value) {
   throw new AppError("Google Form bağlantısı çok fazla yönlendirme içeriyor.", 422);
 }
 
-/** Form sayfasına gömülü FB_PUBLIC_LOAD_DATA_ verisinden soruları çıkarır. */
+function readHiddenFields(html) {
+  const decode = (value) => value.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  return Object.fromEntries([...String(html).matchAll(/<input\b[^>]*type="hidden"[^>]*>/g)].flatMap(([tag]) => {
+    const name = tag.match(/\bname="([^"]+)"/)?.[1];
+    return name ? [[name, decode(tag.match(/\bvalue="([^"]*)"/)?.[1] || "")]] : [];
+  }));
+}
+
 export function parseGoogleForm(html) {
   const raw = String(html).match(/FB_PUBLIC_LOAD_DATA_\s*=\s*([\s\S]*?);\s*<\/script>/)?.[1];
   if (!raw) throw new AppError("Bağlantı yanıtlanabilir bir Google Form sayfası döndürmedi.", 422);
@@ -98,15 +104,16 @@ export function parseGoogleForm(html) {
     questions,
     pageCount: 1 + items.filter((item) => item?.[3] === 8).length,
     collectsEmail: /name="emailAddress"/.test(html),
-    token: String(html).match(/name="fbzx"\s+value="([^"]+)"/)?.[1],
+    hiddenFields: readHiddenFields(html),
   };
 }
 
 const companyContext = /firma|kurum|isletme|is ?yeri|staj (?:yapilan )?yer|sirket/;
 const employerContext = /isveren|yetkili|sorumlu/;
 
-// Sıra önemlidir: özel ifadeler genel olanlardan önce denenir.
 const titleRules = [
+  [/basla\w*.*(?:bitis|bitme)|tarih\w* araligi/, "company.dateRange"],
+  [/teslim.*tarih/, "application.submissionDate"], [/teslim edilen.*(?:evrak|belge)/, "application.documentType"],
   [/dogum/, "birthDate"], [/(?:kimlik|\btc(?:kn)?\b|t\.c)/, "identityNo"], [/uyru[gk]/, "nationality"],
   [/(?:ogretim|egitim|akademik).*(?:yil|donem)|yariyil|donem/, "academicYear"],
   [/(?:daha once|onceki).*staj/, "previousInternshipDays"], [/saglik/, "healthStatus"],
@@ -150,7 +157,7 @@ export async function inspectGoogleForm(value) {
     if (suggestion) used.add(suggestion);
     return { ...question, suggestion };
   });
-  return { ...form, url: page.url, questions };
+  return { title: form.title, url: page.url, questions };
 }
 
 export function normalizeMapping(mapping) {
@@ -172,27 +179,49 @@ export function assertRequiredQuestionsMapped(questions, mapping) {
   if (missing.length) throw new AppError(`Formdaki zorunlu sorular eşleştirilmedi: ${missing.join(", ")}.`, 422, missing);
 }
 
+const localDate = (value) => normalizeDate(value).split("-").reverse().join(".");
+const comparableOption = (value) => normalizeText(value).replace(/[^a-z0-9]+/g, " ").trim();
+
 function fieldValue(data, path) {
   if (path === "student.firstName" || path === "student.lastName") {
     const words = String(getPath(data, "student.name") ?? "").trim().split(/\s+/).filter(Boolean);
     if (words.length < 2) return path.endsWith("firstName") ? words[0] : undefined;
     return path.endsWith("firstName") ? words.slice(0, -1).join(" ") : words.at(-1);
   }
+  if (path === "company.dateRange") {
+    const dates = [getPath(data, "company.startDate"), getPath(data, "company.endDate")].map(localDate);
+    return dates.every(Boolean) ? dates.join(" - ") : undefined;
+  }
+  if (path.endsWith(".phone")) return formatPhone(getPath(data, path)) || undefined;
+  if (path === "application.documentType") return "Ek-16 Staj Başvuru Formu";
+  if (path === "application.submissionDate") return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
   const value = getPath(data, path);
   if (value && typeof value === "object") return value.fullText || Object.values(value).filter(Boolean).join(" ");
   return value;
 }
 
 function matchOption(options, value, path) {
-  const wanted = normalizeText(value);
-  const exact = options.find((option) => normalizeText(option) === wanted);
+  const wanted = comparableOption(value);
+  const exact = options.find((option) => comparableOption(option) === wanted);
   if (exact) return exact;
   if (typeof value === "boolean") return options.find((option) => (value ? /^(e|evet|var)\b/ : /^(h|hayir|yok)\b/).test(normalizeText(option)));
   if (path === "student.healthStatus") return options.find((option) => normalizeText(option).match(/\d/)?.[0] === String(value));
-  return options.find((option) => wanted && (normalizeText(option).includes(wanted) || wanted.includes(normalizeText(option))));
+  if (path === "application.documentType") return options.find((option) => /\bek 16\b|staj (?:basvuru )?formu/.test(comparableOption(option)));
+  return options.find((option) => wanted && comparableOption(option) && (comparableOption(option).includes(wanted) || wanted.includes(comparableOption(option))));
 }
 
-/** Eşlenen alanları formun beklediği parametrelere çevirir (tarih soruları ve seçenekli sorular dahil). */
+const choiceTypes = ["choice", "dropdown", "checkbox", "scale"];
+
+export function findOptionWarnings(questions, mapping, data) {
+  const byEntry = new Map(questions.map((question) => [question.entryId, question]));
+  return mapping.flatMap(({ entryId, path }) => {
+    const question = byEntry.get(entryId);
+    const value = fieldValue(data, path);
+    if (!question || !choiceTypes.includes(question.type) || value === undefined || value === "" || matchOption(question.options, value, path)) return [];
+    return [`“${question.title}” sorusunun seçenekleri arasında “${value}” yok.`];
+  });
+}
+
 export function buildFormBody(form, mapping, data) {
   const questions = new Map(form.questions.map((question) => [question.entryId, question]));
   const body = new URLSearchParams();
@@ -210,25 +239,24 @@ export function buildFormBody(form, mapping, data) {
       body.set(`${entryId}_year`, date[1]);
       body.set(`${entryId}_month`, String(Number(date[2])));
       body.set(`${entryId}_day`, String(Number(date[3])));
-    } else if (["choice", "dropdown", "checkbox", "scale"].includes(question.type)) {
+    } else if (choiceTypes.includes(question.type)) {
       const option = matchOption(question.options, value, path);
       if (option) body.set(entryId, option);
       else if (question.required) throw new AppError(`“${question.title}” sorusunun seçeneklerinde “${value}” bulunamadı.`, 422);
     } else if (typeof value === "boolean") body.set(entryId, value ? "Evet" : "Hayır");
-    else if (/date$/i.test(path)) body.set(entryId, normalizeDate(value).split("-").reverse().join("."));
+    else if (/date$/i.test(path)) body.set(entryId, localDate(value));
     else body.set(entryId, String(value));
   }
   if (form.collectsEmail) body.set("emailAddress", String(getPath(data, "student.email") ?? ""));
+  for (const [name, value] of Object.entries(form.hiddenFields || {})) if (!body.has(name)) body.set(name, value);
   body.set("fvv", "1");
   body.set("pageHistory", Array.from({ length: form.pageCount }, (_value, index) => index).join(","));
-  if (form.token) body.set("fbzx", form.token);
   return body;
 }
 
 export async function submitGoogleForm(config, application) {
   if (!validateGoogleFormUrl(config?.url)) throw new AppError("Google Form bağlantısı geçersiz.", 422);
   const mapping = normalizeMapping(config.mapping?.map?.((item) => ({ entryId: item.entryId, path: item.path, title: item.title })));
-  // Form kayıttan sonra değişmiş olabilir; sorular gönderimden hemen önce yeniden okunur.
   const page = await loadFormPage(config.url);
   const form = parseGoogleForm(page.html);
   assertRequiredQuestionsMapped(form.questions, mapping);
@@ -236,9 +264,9 @@ export async function submitGoogleForm(config, application) {
   const response = await googleFetch(page.url.replace(/\/viewform.*$/i, "/formResponse"), { method: "POST", body });
   if (isRedirect(response.status)) {
     const target = response.headers.get("location") || "";
-    // Giriş sayfasına yönlendirme, yanıtın kaydedilmediği anlamına gelir.
     throw new AppError(target.includes("accounts.google.com") ? "Form giriş gerektirdiği için yanıt kaydedilmedi." : "Google Form yanıtı kabul etmedi.", 502);
   }
+  if (response.status === 401 || response.status === 403) throw new AppError("Google Form yanıtı reddetti. Formun herkese açık olduğunu ve dosya yükleme sorusu içermediğini kontrol edin.", 502);
   if (response.status === 400) throw new AppError("Google Form yanıtı geçersiz buldu. Soru türlerini ve eşlemeyi kontrol edin.", 502);
   if (!response.ok) throw new AppError(`Google Form gönderimi başarısız (${response.status}).`, 502);
   return { submittedAt: new Date(), status: response.status };

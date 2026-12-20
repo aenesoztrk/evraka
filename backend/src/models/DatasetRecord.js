@@ -1,6 +1,5 @@
 import mongoose from "mongoose";
 
-// Kaydın çıkarıldığı dosya. PDF'lerin içeriği saklanır ki admin belgeyi sonradan görüntüleyebilsin.
 const sourceFileSchema = new mongoose.Schema({
   originalName: String,
   mimeType: String,

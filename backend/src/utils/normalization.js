@@ -16,6 +16,16 @@ export function normalizePhone(value) {
   return digits;
 }
 
+export function isValidPhone(value) {
+  const digits = normalizePhone(value);
+  return digits.startsWith("90") ? /^90[2-58]\d{9}$/.test(digits) : /^[1-9]\d{7,14}$/.test(digits);
+}
+
+export function formatPhone(value) {
+  const match = normalizePhone(value).match(/^90(\d{3})(\d{3})(\d{2})(\d{2})$/);
+  return match ? `+90 ${match.slice(1).join(" ")}` : String(value ?? "");
+}
+
 export function canonicalizePhone(value, countryCode = "90") {
   const rawValue = String(value ?? "").trim();
   const code = String(countryCode ?? "90").replace(/\D/g, "") || "90";

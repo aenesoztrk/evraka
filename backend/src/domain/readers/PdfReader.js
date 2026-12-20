@@ -42,7 +42,6 @@ export class PdfReader extends BaseDocumentReader {
     return { data, text, meta: { ...base, method: "pdf-tesseract-ocr", ...meta } };
   }
 
-  /** Metni PDF'in kendisinden alır; hangi değerin hangi alana ait olduğunu tablo hücrelerinden belirler. */
   async #readTextLayer(buffer, text, base, analyzeApprovals) {
     const textPages = await readPdfTextPages(buffer, maximumPages);
     const images = await renderPages(buffer);

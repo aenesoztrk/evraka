@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { Application } from "../src/models/Application.js";
-import { assertRequiredQuestionsMapped, buildFormBody, inspectGoogleForm, normalizeMapping, parseGoogleForm, submitGoogleForm, suggestField, validateGoogleFormUrl } from "../src/services/googleFormService.js";
+import { assertRequiredQuestionsMapped, buildFormBody, findOptionWarnings, inspectGoogleForm, normalizeMapping, parseGoogleForm, submitGoogleForm, suggestField, validateGoogleFormUrl } from "../src/services/googleFormService.js";
 import { googleFormPage, mockGoogle } from "./helpers.js";
 
 const url = "https://docs.google.com/forms/d/e/example/viewform";
@@ -51,7 +51,7 @@ test("tarih ve seçenekli soruları formun beklediği biçimde doldurur", () => 
   ], manualData);
   assert.deepEqual(Object.fromEntries(body), {
     "entry.1": "Ayşe Nur", "entry.2_year": "2027", "entry.2_month": "7", "entry.2_day": "5", "entry.3": "Hayır", "entry.4": "05.07.2027",
-    fvv: "1", pageHistory: "0,1", fbzx: "-123",
+    fvv: "1", pageHistory: "0,1", fbzx: "-123", partialResponse: '[null,"-123"]', submissionTimestamp: "-1",
   });
 });
 
@@ -83,4 +83,21 @@ test("Google dışına yönlenen kısa bağlantıyı izlemez", async () => {
     await assert.rejects(inspectGoogleForm("https://forms.gle/AbC123"), /yönlenmiyor/);
     assert.equal(google.requests.length, 1);
   } finally { google.restore(); }
+});
+
+test("gerçek staj teslim formundaki soruları doldurur", () => {
+  const form = parseGoogleForm(googleFormPage([
+    ["Bölümünüz", 3, 1, false, ["Bilgisayar Mühendisliği", "Elektrik Elektronik Mühendisliği"]], ["Stajın Başlangıç ve Bitiş Tarihleri", 0, 2],
+    ["Teslim Edilen Evraklar", 4, 3, false, ["Staj Sicil Fişi", "Staj Defteri", "Zorunlu Staj Formu"]], ["Formu Teslim Tarihi", 9, 4],
+  ]));
+  const mapping = form.questions.map(({ entryId, title }) => ({ entryId, path: suggestField(title) }));
+  assert.deepEqual(mapping.map((item) => item.path), ["student.department", "company.dateRange", "application.documentType", "application.submissionDate"]);
+  const data = (department) => ({ student: { department }, company: { startDate: "2027-07-05", endDate: "2027-08-02" } });
+  const body = buildFormBody(form, mapping, data("Elektrik-Elektronik Mühendisliği"));
+  assert.equal(body.get("entry.1"), "Elektrik Elektronik Mühendisliği");
+  assert.equal(body.get("entry.2"), "05.07.2027 - 02.08.2027");
+  assert.equal(body.get("entry.3"), "Zorunlu Staj Formu");
+  assert.match(body.get("entry.4_year"), /^20\d{2}$/);
+  assert.deepEqual(findOptionWarnings(form.questions, mapping, data("Elektrik-Elektronik Mühendisliği")), []);
+  assert.match(findOptionWarnings(form.questions, mapping, data("Yazılım Mühendisliği"))[0], /Bölümünüz.*Yazılım Mühendisliği/);
 });

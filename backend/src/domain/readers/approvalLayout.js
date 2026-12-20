@@ -1,11 +1,6 @@
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { normalizeText } from "../../utils/normalization.js";
 
-// EK-16'daki onay kutularının yerini sabit sayfa oranları yerine PDF'teki etiketlerin gerçek
-// konumundan bulur. Farklı şablonlarda (ör. Word'den dışa aktarılan form) kutular sayfada
-// farklı yüksekliklerde olduğundan sabit oranlar yanlış bölgeyi ölçebiliyordu.
-// Metin katmanı olmayan (taranmış) sayfalarda null döner; bu durumda sabit bölgeler kullanılır.
-
 const stampTextPattern = /\b(?:a\.?\s*s\.?|ltd|limited|sti|sirketi|anonim|holding|v\.?\s*d\.?|vergi)\b/;
 
 function toBox(item, viewport) {
@@ -42,12 +37,10 @@ export function layoutFromTextItems(items, viewport) {
 
   const layout = {};
   if (employerLabel) {
-    // Etiket kendi hücresinde ortalanmıştır; kutu etiketin altından onay başlığına kadar uzanır.
     const center = (employerLabel.left + employerLabel.right) / 2;
     const bottom = approvalHeading && approvalHeading.top > employerLabel.bottom ? approvalHeading.top - 0.006 : employerLabel.bottom + 0.075;
     layout.employer = region(center - 0.22, employerLabel.bottom + 0.002, center + 0.22, bottom);
     const contents = boxes.filter((box) => box !== employerLabel && inside(box, layout.employer));
-    // Kutudaki büyük punto metin el yazısı fontuyla atılmış imzadır; normal punto metin kaşe içeriğidir.
     const isSignature = (box) => box.height > employerLabel.height * 1.4;
     layout.employerSignatureText = contents.filter(isSignature).map((box) => box.text);
     layout.employerStampText = contents.filter((box) => !isSignature(box)).map((box) => box.text);
@@ -66,7 +59,6 @@ export function stampTextDetected(lines = []) {
   return lines.some((line) => stampTextPattern.test(normalizeText(line)));
 }
 
-/** PDF'in ilk sayfalarındaki metin öğelerini konumlarıyla döndürür. */
 export async function readPdfTextPages(buffer, maxPages = 5) {
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer), verbosity: 0, isEvalSupported: false });
   const document = await loadingTask.promise;

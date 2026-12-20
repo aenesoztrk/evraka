@@ -9,7 +9,6 @@ const whitelists = {
   date: "0123456789./-", phone: "0123456789+() ", boolean: "EHeh",
 };
 
-// Sayfa genişliği sabit (1700 piksel) olduğundan imza, hücre boyutundan bağımsız piksel sayısıyla aranır.
 const signatureInkPixels = 650;
 const approvalInkThreshold = 0.008;
 const minimumFieldCount = 12;
@@ -29,13 +28,10 @@ async function recognizeCell(worker, page, cell, { whitelist = "", mode = "6", s
 
 const compactDigits = (text) => text.replace(/(\d)[ \t]+(?=\d)/g, "$1");
 
-/** Rakam beklenen hücrelerde harf gibi okunan rakamları düzeltir ("O5.07.2O27" → "05.07.2027"). */
 const repairDigits = (text) => (/^[oO]$/.test(text.trim()) ? "0" : text.replace(/(?<=[\d./-])[oO]|[oO](?=[\d./-])/g, "0").replace(/(?<=\d)[lI|](?=[\d./-])/g, "1"));
 
 function joinEmail(lines) {
-  // Dar hücrede e-posta iki satıra bölünebilir; telefon satırı ayrıldıktan sonra parçalar birleştirilir.
   const joined = lines.filter((line) => line.replace(/\D/g, "").length < 9 || line.includes("@")).join("").replace(/\s+/g, "");
-  // Tesseract "@" işaretini sıkça "(@", "(©)" veya "(d" olarak okur.
   return joined.includes("@") ? joined.replace(/\(@\)?/, "@") : joined.replace(/\((?:©|®|[adOQ])\)?|©|®/, "@");
 }
 
@@ -56,7 +52,6 @@ function parseCellValue(text, type) {
 
 const voteKey = (value, type) => (["phone", "identity", "studentNo"].includes(type) ? String(value).replace(/\D/g, "") : normalizeText(value));
 
-/** Aynı hücrenin farklı büyütmelerde okunan sonuçlarından, güven puanı toplamı en yüksek olanı seçer. */
 export function pickByVote(readings, type) {
   const votes = new Map();
   for (const reading of readings) {
@@ -80,9 +75,7 @@ async function readField(worker, page, cell, spec) {
     return { text, confidence, empty, contact, value: contact.email && contact.phone ? text : "" };
   };
   const first = await read({});
-  // Mürekkep olduğu hâlde OCR boş dönebilir (özellikle tek harfli E/H hücrelerinde); yalnızca gerçekten boş hücre atlanır.
   if (first.empty || (first.value !== "" && first.confidence >= 88)) return first;
-  // Güveni düşük hücreler (özellikle el yazısı) farklı büyütmelerle yeniden okunup oylanır.
   const readings = [first, await read({ scale: 1 }), await read({ scale: 1.5 }), await read({ scale: 3 })];
   if (whitelists[spec.type]) readings.push(await read({ whitelist: whitelists[spec.type], mode: "7" }));
   if (["boolean", "number"].includes(spec.type)) readings.push(await read({ whitelist: whitelists[spec.type], mode: "10", scale: 1.5 }));
@@ -101,7 +94,6 @@ function nationalityFrom(text, identityNo) {
   return "T.C.";
 }
 
-/** Etiketlere bakarak satırın hangi bölüme ait olduğunu izler; bölüm başlıkları okunamasa da çalışır. */
 function nextSection(current, labels) {
   const text = labels.map(normalizeText);
   if (text.some((label) => /gorev|unvan|isveren veya/.test(label))) return "employer";
@@ -120,7 +112,6 @@ function analyzeEmployerCell(page, cell, recognized, data) {
   const labelHeight = label ? label.bottom - label.top : 20;
   const isWrittenName = (line) => {
     const text = normalizeText(line.text);
-    // Metin katmanında büyük punto yazı, el yazısı fontuyla atılmış imzadır.
     if (line.fromTextLayer && (line.bottom - line.top) > labelHeight * 1.4) return true;
     return surname.length > 2 && text.split(" ").some((word) => similarity(word, surname) >= 0.75) && !companyWords.some((word) => text.includes(word)) && (line.bottom - line.top) > labelHeight * 1.15;
   };
@@ -130,7 +121,6 @@ function analyzeEmployerCell(page, cell, recognized, data) {
     || stampContents.some((text) => /\d{10}/.test(compactDigits(text)))
     || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
   const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
-  // Yalnızca güvenle okunan kaşe yazıları maskelenir; çizim olan imza OCR'da düşük güvenli "kelime" üretebilir.
   const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 55 && /[\p{L}\d]{2}/u.test(word.text)));
   const masks = [...(label ? label.words : []), ...readable].map(grow);
   const employerInk = inkRatio(page, cell, (label ? label.words : []).map(grow));
@@ -149,20 +139,17 @@ function analyzeApprovalCell(page, cell, recognized) {
   if (!label) return null;
   const height = Math.max(18, label.bottom - label.top);
   const region = { left: label.right + 6, right: cell.right - 4, top: Math.max(cell.top, label.top - height * 2.2), bottom: Math.min(cell.bottom - 3, label.bottom + height * 1.4) };
-  // Etiketin üst satırındaki basılı metin imza sayılmaz.
   const masks = words.filter((word) => word !== label && word.confidence >= 70 && word.bottom <= label.top + 2 && /[\p{L}\d]{2}/u.test(word.text))
     .map((word) => ({ left: word.left - 4, right: word.right + 4, top: word.top - 4, bottom: word.bottom + 6 }));
   return inkRatio(page, region, masks);
 }
 
-/** Hücreleri Tesseract ile okuyan kaynak (taranmış PDF ve görseller). */
 export const ocrSource = (worker, page) => ({
   read: (cell) => recognizeCell(worker, page, cell),
   readField: (cell, spec) => readField(worker, page, cell, spec),
   analyzeEmployer: async (cell, recognized, data) => analyzeEmployerCell(page, cell, recognized, data),
 });
 
-/** Hücreleri PDF'in metin katmanından okuyan kaynak. OCR yalnızca resim olarak eklenmiş kaşe için çalışır. */
 export function textLayerSource(page, { items, viewport }, getWorker) {
   const byCell = new Map();
   for (const line of textLines(items, viewport, page)) {
@@ -191,7 +178,6 @@ export function textLayerSource(page, { items, viewport }, getWorker) {
   };
 }
 
-/** Aynı satırdaki metin parçalarını soldan sağa, satırları yukarıdan aşağıya birleştirir. */
 function joinTextLines(lines) {
   const rows = [];
   for (const line of [...lines].sort((first, second) => first.bottom - second.bottom)) {
@@ -202,10 +188,6 @@ function joinTextLines(lines) {
     .reduce((text, line, index, all) => text + (index && line.left - all[index - 1].right > 3 ? " " : "") + line.text, "")).join("\n");
 }
 
-/**
- * Ek-16 tablosunu hücre hücre okur. Her değer kendi etiketinin yanındaki hücreden alındığı için
- * düz metindeki satır karışmaları oluşmaz.
- */
 export async function scanFormPage(source, page, state) {
   if (page.cells.length < 2) return;
   const { data } = state;
@@ -216,7 +198,6 @@ export async function scanFormPage(source, page, state) {
       if (!recognized.has(cell)) recognized.set(cell, await source.read(cell));
       return recognized.get(cell);
     };
-    // Etiketler 1. ve 3. sütundadır; değer hücreleri türüne göre ayrıca okunur.
     const labels = [];
     for (let index = 0; index < row.length; index += 2) labels.push((await read(row[index])).text);
     state.section = nextSection(state.section, labels);
@@ -271,7 +252,6 @@ function textLines(items, viewport, page) {
     const [, , , , x, baseline] = item.transform;
     const height = item.height || Math.abs(item.transform[3]) || 8;
     const box = { top: (viewport.height - baseline - height) * scaleY, bottom: (viewport.height - baseline + height * 0.25) * scaleY };
-    // Bir metin öğesi birden fazla kelime içerebilir ("Tarih:      İmza:"); konumlar karakter sayısına göre bölünür.
     const words = [...item.str.matchAll(/\S+/g)].map((match) => ({
       text: match[0], confidence: 100, ...box,
       left: (x + (item.width * match.index) / item.str.length) * scaleX,

@@ -4,7 +4,6 @@ import { layoutFromTextItems, stampTextDetected } from "../src/domain/readers/ap
 import { AddressRule } from "../src/domain/validators/rules.js";
 
 const viewport = { width: 595, height: 842 };
-// pdfjs metin öğesi: transform[4] = x, transform[5] = sayfanın altından taban çizgisi.
 const item = (str, x, top, height = 8, width = 60) => ({ str, width, height, transform: [height, 0, 0, height, x, viewport.height - top] });
 
 const formItems = [

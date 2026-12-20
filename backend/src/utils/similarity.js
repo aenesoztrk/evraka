@@ -12,7 +12,6 @@ export function levenshtein(first, second) {
   return previous[second.length];
 }
 
-/** 0 (tamamen farklı) ile 1 (aynı) arasında benzerlik oranı. */
 export function similarity(first, second) {
   return 1 - levenshtein(first, second) / Math.max(first.length, second.length, 1);
 }

@@ -36,7 +36,6 @@ function table(widths, header, rows) {
 
 const heading = (text) => new Paragraph({ heading: HeadingLevel.HEADING_2, spacing: { before: 280, after: 120 }, children: [new TextRun({ text, bold: true, size: 24, color: "173F39" })] });
 
-/** Tek bir başvurunun doğrulama ve OCR sonuçlarını yazdırılabilir Word raporuna dönüştürür. */
 export async function createApplicationReport(application) {
   const data = application.manualData || {};
   const meta = application.extractionMeta || {};

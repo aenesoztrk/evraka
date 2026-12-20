@@ -16,7 +16,6 @@ const headerMap = new Map([
   ["saglik yardimi statusu", "healthStatus"], ["saglik statusu", "healthStatus"],
 ]);
 
-// PDF'ten okunan alanların hangilerinin eksik kaldığını raporlamak için.
 const pdfFieldLabels = [
   ["identityNo", "Kimlik no"], ["nationality", "Uyruk"], ["birthDate", "Doğum tarihi"],
   ["address", "Adres"], ["department", "Bölüm"], ["academicYear", "Öğretim yılı"],
@@ -54,7 +53,6 @@ function recordFromRow(row) {
   return normalizeRecord(record);
 }
 
-/** Belge okuyucusunun çıkardığı EK-16 verisinden (data.student) veri seti kaydı üretir. */
 export function recordFromExtraction(data) {
   const student = data?.student || {};
   return normalizeRecord(Object.fromEntries(studentFields.map((field) => [field, student[field]])));
@@ -100,8 +98,6 @@ async function readSpreadsheet(file, kind) {
 }
 
 async function readPdf(file) {
-  // Öğrenci belge yüklemesinde kullanılan okuyucu zinciri: Factory -> PdfReader -> fieldParser.
-  // Onay/imza analizi veri seti için gereksiz olduğundan kapatılır; metni olmayan taranmış PDF'lerde OCR çalışır.
   const extraction = await DocumentReaderFactory.create("application/pdf").read(file, { allowOcr: true, analyzeApprovals: false });
   return { record: recordFromExtraction(extraction.data), meta: extraction.meta || {} };
 }
@@ -110,13 +106,11 @@ function isFilled(value) {
   return value !== undefined && value !== null && String(value).trim() !== "";
 }
 
-/** Bir veya daha fazla dosyayı (XLSX, CSV, PDF) okuyup tek bir aktarım partisi olarak kaydeder. */
 export async function importDataset(files, importedBy) {
   if (!files?.length) throw new AppError("Veri seti dosyası zorunludur.", 400);
   const records = new Map();
   const reports = [];
 
-  // OCR yoğun bellek ve işlemci kullandığı için dosyalar sırayla işlenir.
   for (const file of files) {
     const kind = fileKind(file);
     const report = { fileName: file.originalname, type: kind };
