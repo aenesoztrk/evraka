@@ -1,0 +1,282 @@
+import { normalizeText, setPath } from "../../utils/normalization.js";
+import { similarity } from "../../utils/similarity.js";
+import { stampTextDetected } from "./approvalLayout.js";
+import { findFieldSpec, transformValue } from "./fieldParser.js";
+import { cropCell, groupRows, inkRatio, readCheckedBox } from "./pageImage.js";
+
+const whitelists = {
+  identity: "0123456789", studentNo: "0123456789", number: "0123456789",
+  date: "0123456789./-", phone: "0123456789+() ", boolean: "EHeh",
+};
+
+// Sayfa genişliği sabit (1700 piksel) olduğundan imza, hücre boyutundan bağımsız piksel sayısıyla aranır.
+const signatureInkPixels = 650;
+const approvalInkThreshold = 0.008;
+const minimumFieldCount = 12;
+
+async function recognizeCell(worker, page, cell, { whitelist = "", mode = "6", scale = 2 } = {}) {
+  const crop = await cropCell(page, cell, { scale });
+  if (!crop) return { text: "", confidence: null, lines: [], empty: true };
+  await worker.setParameters({ tessedit_pageseg_mode: mode, tessedit_char_whitelist: whitelist, preserve_interword_spaces: "0" });
+  const { data } = await worker.recognize(crop.image, {}, { text: true, blocks: true });
+  const lines = (data.blocks || []).flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines)).map((line) => ({
+    text: line.text.trim(),
+    ...crop.toPage(line.bbox),
+    words: line.words.map((word) => ({ text: word.text, confidence: word.confidence, ...crop.toPage(word.bbox) })),
+  }));
+  return { text: data.text.trim(), confidence: data.confidence, lines };
+}
+
+const compactDigits = (text) => text.replace(/(\d)[ \t]+(?=\d)/g, "$1");
+
+/** Rakam beklenen hücrelerde harf gibi okunan rakamları düzeltir ("O5.07.2O27" → "05.07.2027"). */
+const repairDigits = (text) => (/^[oO]$/.test(text.trim()) ? "0" : text.replace(/(?<=[\d./-])[oO]|[oO](?=[\d./-])/g, "0").replace(/(?<=\d)[lI|](?=[\d./-])/g, "1"));
+
+function joinEmail(lines) {
+  // Dar hücrede e-posta iki satıra bölünebilir; telefon satırı ayrıldıktan sonra parçalar birleştirilir.
+  const joined = lines.filter((line) => line.replace(/\D/g, "").length < 9 || line.includes("@")).join("").replace(/\s+/g, "");
+  // Tesseract "@" işaretini sıkça "(@", "(©)" veya "(d" olarak okur.
+  return joined.includes("@") ? joined.replace(/\(@\)?/, "@") : joined.replace(/\((?:©|®|[adOQ])\)?|©|®/, "@");
+}
+
+function parseEmailPhone(text) {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const phoneLine = lines.find((line) => !line.includes("@") && line.replace(/\D/g, "").length >= 10) || text;
+  return { email: transformValue(joinEmail(lines), "email"), phone: transformValue(repairDigits(phoneLine), "phone") };
+}
+
+function parseCellValue(text, type) {
+  if (type === "identity" || type === "studentNo") return transformValue(compactDigits(repairDigits(text)), type);
+  if (type === "email") return transformValue(joinEmail(text.split("\n")), "email");
+  if (type === "website") return transformValue(text.replace(/\s+/g, ""), type);
+  if (type === "date") return transformValue(repairDigits(text).replace(/\s+/g, "").replace(/,/g, "."), "date");
+  if (["number", "phone", "academicYear"].includes(type)) return transformValue(repairDigits(text), type);
+  return transformValue(text, type);
+}
+
+const voteKey = (value, type) => (["phone", "identity", "studentNo"].includes(type) ? String(value).replace(/\D/g, "") : normalizeText(value));
+
+/** Aynı hücrenin farklı büyütmelerde okunan sonuçlarından, güven puanı toplamı en yüksek olanı seçer. */
+export function pickByVote(readings, type) {
+  const votes = new Map();
+  for (const reading of readings) {
+    if (reading.value === "" || reading.value === undefined) continue;
+    const key = voteKey(reading.value, type);
+    const vote = votes.get(key) || { score: 0, best: reading };
+    vote.score += Math.max(1, reading.confidence || 0);
+    if ((reading.confidence || 0) > (vote.best.confidence || 0)) vote.best = reading;
+    votes.set(key, vote);
+  }
+  return [...votes.values()].sort((first, second) => second.score - first.score)[0]?.best || null;
+}
+
+async function readField(worker, page, cell, spec) {
+  if (spec.type === "health") return { value: readCheckedBox(page, cell) ?? "", confidence: null };
+  const isContact = spec.path === "student.emailPhone";
+  const read = async (options) => {
+    const { text, confidence, empty } = await recognizeCell(worker, page, cell, options);
+    if (!isContact) return { text, confidence, empty, value: parseCellValue(text, spec.type) };
+    const contact = parseEmailPhone(text);
+    return { text, confidence, empty, contact, value: contact.email && contact.phone ? text : "" };
+  };
+  const first = await read({});
+  // Mürekkep olduğu hâlde OCR boş dönebilir (özellikle tek harfli E/H hücrelerinde); yalnızca gerçekten boş hücre atlanır.
+  if (first.empty || (first.value !== "" && first.confidence >= 88)) return first;
+  // Güveni düşük hücreler (özellikle el yazısı) farklı büyütmelerle yeniden okunup oylanır.
+  const readings = [first, await read({ scale: 1 }), await read({ scale: 1.5 }), await read({ scale: 3 })];
+  if (whitelists[spec.type]) readings.push(await read({ whitelist: whitelists[spec.type], mode: "7" }));
+  if (["boolean", "number"].includes(spec.type)) readings.push(await read({ whitelist: whitelists[spec.type], mode: "10", scale: 1.5 }));
+  if (isContact) {
+    const pick = (type) => pickByVote(readings.map((reading) => ({ ...reading, value: reading.contact[type] })), type);
+    const email = pick("email");
+    const phone = pick("phone");
+    return { text: first.text, confidence: Math.min(email?.confidence ?? 0, phone?.confidence ?? 0), contact: { email: email?.value, phone: phone?.value } };
+  }
+  return pickByVote(readings, spec.type) || first;
+}
+
+function nationalityFrom(text, identityNo) {
+  const named = String(text ?? "").match(/\d{6,}[^\p{L}]*\(?([\p{L}. ]{2,})/u)?.[1]?.trim();
+  if (String(identityNo).startsWith("99")) return named || "Yabancı";
+  return "T.C.";
+}
+
+/** Etiketlere bakarak satırın hangi bölüme ait olduğunu izler; bölüm başlıkları okunamasa da çalışır. */
+function nextSection(current, labels) {
+  const text = labels.map(normalizeText);
+  if (text.some((label) => /gorev|unvan|isveren veya/.test(label))) return "employer";
+  if (text.some((label) => /yurt ?disi|hizmet alani|staj yapilan yer/.test(label))) return "company";
+  if (current === "company" && text.some((label) => /adi soyadi/.test(label))) return "employer";
+  return current;
+}
+
+function analyzeEmployerCell(page, cell, recognized, data) {
+  const { lines } = recognized;
+  const label = lines.find((line) => /imza|kase/.test(normalizeText(line.text)));
+  const contents = lines.filter((line) => line !== label && line.text.replace(/[^\p{L}\d]/gu, "").length > 1);
+  const employerName = normalizeText(data.employer?.name);
+  const surname = employerName.split(" ").at(-1) || "";
+  const companyWords = normalizeText(data.company?.name).split(/[^a-z0-9]+/).filter((word) => word.length >= 4);
+  const labelHeight = label ? label.bottom - label.top : 20;
+  const isWrittenName = (line) => {
+    const text = normalizeText(line.text);
+    // Metin katmanında büyük punto yazı, el yazısı fontuyla atılmış imzadır.
+    if (line.fromTextLayer && (line.bottom - line.top) > labelHeight * 1.4) return true;
+    return surname.length > 2 && text.split(" ").some((word) => similarity(word, surname) >= 0.75) && !companyWords.some((word) => text.includes(word)) && (line.bottom - line.top) > labelHeight * 1.15;
+  };
+  const stampLines = contents.filter((line) => !isWrittenName(line));
+  const stampContents = stampLines.map((line) => line.text);
+  const stampText = stampTextDetected(stampContents)
+    || stampContents.some((text) => /\d{10}/.test(compactDigits(text)))
+    || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
+  const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
+  // Yalnızca güvenle okunan kaşe yazıları maskelenir; çizim olan imza OCR'da düşük güvenli "kelime" üretebilir.
+  const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 55 && /[\p{L}\d]{2}/u.test(word.text)));
+  const masks = [...(label ? label.words : []), ...readable].map(grow);
+  const employerInk = inkRatio(page, cell, (label ? label.words : []).map(grow));
+  const employerSignatureInk = inkRatio(page, cell, masks);
+  return {
+    employerInk, employerSignatureInk,
+    employerSignatureSignal: contents.some(isWrittenName) || employerSignatureInk * (cell.right - cell.left) * (cell.bottom - cell.top) > signatureInkPixels,
+    employerStampSignal: stampText || employerInk > 0.12,
+    employerStampText: stampContents,
+  };
+}
+
+function analyzeApprovalCell(page, cell, recognized) {
+  const words = recognized.lines.flatMap((line) => line.words);
+  const label = words.filter((word) => /^imza/.test(normalizeText(word.text))).at(-1);
+  if (!label) return null;
+  const height = Math.max(18, label.bottom - label.top);
+  const region = { left: label.right + 6, right: cell.right - 4, top: Math.max(cell.top, label.top - height * 2.2), bottom: Math.min(cell.bottom - 3, label.bottom + height * 1.4) };
+  // Etiketin üst satırındaki basılı metin imza sayılmaz.
+  const masks = words.filter((word) => word !== label && word.confidence >= 70 && word.bottom <= label.top + 2 && /[\p{L}\d]{2}/u.test(word.text))
+    .map((word) => ({ left: word.left - 4, right: word.right + 4, top: word.top - 4, bottom: word.bottom + 6 }));
+  return inkRatio(page, region, masks);
+}
+
+/** Hücreleri Tesseract ile okuyan kaynak (taranmış PDF ve görseller). */
+export const ocrSource = (worker, page) => ({
+  read: (cell) => recognizeCell(worker, page, cell),
+  readField: (cell, spec) => readField(worker, page, cell, spec),
+  analyzeEmployer: async (cell, recognized, data) => analyzeEmployerCell(page, cell, recognized, data),
+});
+
+/** Hücreleri PDF'in metin katmanından okuyan kaynak. OCR yalnızca resim olarak eklenmiş kaşe için çalışır. */
+export function textLayerSource(page, { items, viewport }, getWorker) {
+  const byCell = new Map();
+  for (const line of textLines(items, viewport, page)) {
+    const x = (line.left + line.right) / 2;
+    const y = (line.top + line.bottom) / 2;
+    const cell = page.cells.find((item) => x >= item.left && x <= item.right && y >= item.top && y <= item.bottom);
+    if (cell) byCell.set(cell, [...(byCell.get(cell) || []), line]);
+  }
+  const read = async (cell) => {
+    const lines = byCell.get(cell) || [];
+    return { lines, text: joinTextLines(lines), confidence: 100 };
+  };
+  return {
+    read,
+    async readField(cell, spec) {
+      const { text } = await read(cell);
+      if (spec.type === "health") return { value: transformValue(text, "health") || readCheckedBox(page, cell) || "", confidence: null };
+      return { text, confidence: null, contact: spec.path === "student.emailPhone" ? parseEmailPhone(text) : undefined, value: parseCellValue(text, spec.type) };
+    },
+    async analyzeEmployer(cell, recognized, data) {
+      const result = analyzeEmployerCell(page, cell, recognized, data);
+      if (result.employerStampSignal || result.employerInk <= 0.01) return result;
+      const scanned = analyzeEmployerCell(page, cell, await recognizeCell(await getWorker(), page, cell), data);
+      return { ...scanned, employerSignatureSignal: scanned.employerSignatureSignal || (result.employerSignatureSignal && !scanned.employerStampSignal) };
+    },
+  };
+}
+
+/** Aynı satırdaki metin parçalarını soldan sağa, satırları yukarıdan aşağıya birleştirir. */
+function joinTextLines(lines) {
+  const rows = [];
+  for (const line of [...lines].sort((first, second) => first.bottom - second.bottom)) {
+    const row = rows.find((item) => Math.abs(item.bottom - line.bottom) < (line.bottom - line.top) * 0.5);
+    if (row) row.lines.push(line); else rows.push({ bottom: line.bottom, lines: [line] });
+  }
+  return rows.map((row) => row.lines.sort((first, second) => first.left - second.left)
+    .reduce((text, line, index, all) => text + (index && line.left - all[index - 1].right > 3 ? " " : "") + line.text, "")).join("\n");
+}
+
+/**
+ * Ek-16 tablosunu hücre hücre okur. Her değer kendi etiketinin yanındaki hücreden alındığı için
+ * düz metindeki satır karışmaları oluşmaz.
+ */
+export async function scanFormPage(source, page, state) {
+  if (page.cells.length < 2) return;
+  const { data } = state;
+  const pending = [];
+  for (const row of groupRows(page.cells)) {
+    const recognized = new Map();
+    const read = async (cell) => {
+      if (!recognized.has(cell)) recognized.set(cell, await source.read(cell));
+      return recognized.get(cell);
+    };
+    // Etiketler 1. ve 3. sütundadır; değer hücreleri türüne göre ayrıca okunur.
+    const labels = [];
+    for (let index = 0; index < row.length; index += 2) labels.push((await read(row[index])).text);
+    state.section = nextSection(state.section, labels);
+    for (let index = 0; index < row.length; index += 1) {
+      const cell = row[index];
+      const isLabelColumn = index % 2 === 0;
+      const result = isLabelColumn || row.length < 4 ? await read(cell) : null;
+      if (!result) continue;
+      const text = normalizeText(result.text);
+      if (/imza/.test(text) && /kase/.test(text)) { pending.push({ type: "employer", cell, result }); continue; }
+      if (/imza/.test(text) || /belge uzerindeki/.test(text)) { pending.push({ type: cell.left < page.width * 0.4 ? "student" : "advisor", cell, result }); continue; }
+      const spec = isLabelColumn && row[index + 1] ? findFieldSpec(result.text, state.section) : null;
+      if (!spec) continue;
+      const field = await source.readField(row[index + 1], spec);
+      state.matched += 1;
+      state.texts.push(`${result.text}\n${field.text ?? field.value}`);
+      if (Number.isFinite(field.confidence)) state.confidences.push(field.confidence);
+      if (spec.path === "student.emailPhone") {
+        const { email, phone } = field.contact || {};
+        if (email) setPath(data, "student.email", email);
+        if (phone) setPath(data, "student.phone", phone);
+      } else if (field.value !== "" && field.value !== undefined) {
+        setPath(data, spec.path, field.value);
+        if (spec.type === "identity") setPath(data, "student.nationality", nationalityFrom(field.text, field.value));
+      }
+    }
+  }
+  const approvals = { approvalRegions: {} };
+  for (const { type, cell, result } of pending) {
+    state.texts.push(result.text);
+    if (type === "employer") {
+      const { employerInk, employerSignatureInk, ...signals } = await source.analyzeEmployer(cell, result, data);
+      Object.assign(approvals, signals);
+      Object.assign(approvals.approvalRegions, { employerInk, employerSignatureInk });
+    } else {
+      const ink = analyzeApprovalCell(page, cell, result);
+      if (ink === null) continue;
+      approvals.approvalRegions[`${type}Ink`] = ink;
+      approvals[`${type}ApprovalSignal`] = ink > approvalInkThreshold;
+    }
+  }
+  if (Object.keys(approvals.approvalRegions).length) state.approvals.push({ approvalAnalysisAvailable: true, approvalLayout: "table-cells", ...approvals });
+}
+
+export const createScanState = () => ({ section: "student", data: {}, texts: [], confidences: [], approvals: [], matched: 0 });
+export const isReliableScan = (state) => state.matched >= minimumFieldCount;
+
+function textLines(items, viewport, page) {
+  const scaleX = page.width / viewport.width;
+  const scaleY = page.height / viewport.height;
+  return items.filter((item) => item.str?.trim()).map((item) => {
+    const [, , , , x, baseline] = item.transform;
+    const height = item.height || Math.abs(item.transform[3]) || 8;
+    const box = { top: (viewport.height - baseline - height) * scaleY, bottom: (viewport.height - baseline + height * 0.25) * scaleY };
+    // Bir metin öğesi birden fazla kelime içerebilir ("Tarih:      İmza:"); konumlar karakter sayısına göre bölünür.
+    const words = [...item.str.matchAll(/\S+/g)].map((match) => ({
+      text: match[0], confidence: 100, ...box,
+      left: (x + (item.width * match.index) / item.str.length) * scaleX,
+      right: (x + (item.width * (match.index + match[0].length)) / item.str.length) * scaleX,
+    }));
+    return { text: item.str.trim(), ...box, left: words[0].left, right: words.at(-1).right, words, fromTextLayer: true };
+  });
+}

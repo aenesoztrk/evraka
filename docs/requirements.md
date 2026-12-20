@@ -10,6 +10,9 @@
 6. Öğrenci hesabını ve şifresini kendisi oluşturur. Test veri seti hesap açmaz; admin arayüzünü ve karşılaştırmayı test eder.
 7. Final doğrulamasında öğrenci alanları manuel form, belge, giriş yapan kullanıcı profili ve test veri seti arasında karşılaştırılır.
 8. Google Form gönderimi başarılı olmadan başvuru tamamlanmaz.
+9. İşveren imzası ve kaşesi belgeden algılanır; öğrencinin “var” beyanı tek başına yeterli değildir. Öğrenci ve danışman onayı doluysa hata üretilir.
+10. Ek-17, bölümün resmî Excel şablonu (`backend/templates/ek17-template.xlsx`) doldurularak üretilir.
+11. Ön kontrol yalnızca dosyayı denetler ve başvuruyu `uploaded` durumunda bırakır; onay için tam analiz gerekir.
 
 ## Ek-16 alan modeli
 

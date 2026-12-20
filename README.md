@@ -43,12 +43,13 @@ Backend ilk açılışta `ADMIN_BOOTSTRAP_EMAIL` ve `ADMIN_BOOTSTRAP_PASSWORD` t
 
 ## Final kapsamı
 
-- JPEG/PNG için Tesseract OCR, DOC/DOCX/PDF için belge metni çıkarma
+- JPEG/PNG ve taranmış PDF için hücre tabanlı Tesseract OCR, DOC/DOCX/PDF için belge metni çıkarma
+- OCR’ın okuyamadığı belgeler için gerekçeli yönetici onayı ve başvuru bazında Word raporu
 - Kimlik, telefon, e-posta, adres, öğretim yılı, 30 gün, staj günü, imza/kaşe ve mühendis sayısı kontrolleri
 - Veri seti ile öğrenci bilgisi karşılaştırması
-- Google Form URL ve `entry.*` alan eşlemesiyle otomatik gönderim
+- Google Form sorularını otomatik okuyup Ek-16 alanlarıyla eşleştirme ve otomatik gönderim
 - Google Form erişim kontrolü ve başarısız gönderimde tamamlanmayı engelleme
-- Tamamlanan başvurudan Ek-17 DOCX üretimi
+- Tamamlanan başvurulardan resmî Excel şablonuyla Ek-17 “Staj Başvuru Listesi” üretimi
 - Admin tarih/durum/bölüm/arama filtreleri, gerçek rapor istatistikleri, CSV dışa aktarma, güncelleme, silme ve tamamlama işlemleri
 - Öğrenci için tamamlanan başvurunun değiştirilemez olması
 - Kullanıcı profili, belge ve test veri setinin tüm dolu öğrenci alanlarında karşılaştırılması
@@ -66,4 +67,5 @@ Mimari ve endpoint ayrıntıları için [docs/architecture.md](docs/architecture
 - Belgeler proje kolaylığı için MongoDB `Buffer` alanında tutulur. Büyük ölçekli üretimde GridFS veya nesne depolama önerilir.
 - Görsel OCR dil dosyaları `npm --prefix backend run prepare:ocr` komutuyla proje içindeki `.cache/tesseract` klasörüne hazırlanır. Sunucuda bu komutu kurulumdan sonra bir kez çalıştırın.
 - Metin katmanı olmayan taranmış PDF’lerin ilk beş sayfası görsele çevrilerek Tesseract OCR ile okunur.
-- Google Form gönderimi için formun `entry.123456` benzeri alan kimliklerinin `entryMap` içinde eşlenmesi gerekir.
+- Demo için `sample-data/` içinde kurgusal örnekler vardır: geçerli PDF, taranmış görsel, el yazısı görünümlü görsel ve kaşesi eksik PDF. Öğrencisi `students.csv` içindeki Elif Şahin kaydıdır.
+- Google Form’da oturum açma zorunluluğu ve “1 yanıtla sınırla” ayarı kapalı olmalıdır.

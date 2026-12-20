@@ -24,3 +24,12 @@ test("belgedeki tarih ve birimli sayıları normalize ederek karşılaştırır"
   assert.equal(report.find((item) => item.path === "student.previousInternshipDays").status, "match");
   assert.equal(report.find((item) => item.path === "company.internshipDays").status, "match");
 });
+
+test("OCR'da yalnızca serbest metin alanlarında yakın eşleşmeyi kabul eder", () => {
+  const manual = { student: { name: "Murat Aydın", studentNo: "230229045" } };
+  const extracted = { student: { name: "Murat Aydim", studentNo: "230229046" } };
+  const status = (path, options) => compareManualAndExtracted(manual, extracted, options).find((item) => item.path === path).status;
+  assert.equal(status("student.name", { tolerant: true }), "similar");
+  assert.equal(status("student.name"), "mismatch");
+  assert.equal(status("student.studentNo", { tolerant: true }), "mismatch");
+});

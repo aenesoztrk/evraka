@@ -1,6 +1,6 @@
 import { Router } from "express";
 import {
-  createApplication, downloadDocument, getApplication, listMine, saveGoogleForm,
+  createApplication, downloadDocument, getApplication, listMine, previewGoogleForm, saveGoogleForm,
   updateManualData, updateSchedule, uploadEk16,
 } from "../controllers/applicationController.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
@@ -16,5 +16,6 @@ applicationRouter.get("/:id", asyncHandler(getApplication));
 applicationRouter.patch("/:id/manual", asyncHandler(updateManualData));
 applicationRouter.post("/:id/document", uploadDocument, asyncHandler(uploadEk16));
 applicationRouter.patch("/:id/schedule", asyncHandler(updateSchedule));
+applicationRouter.post("/:id/google-form/inspect", asyncHandler(previewGoogleForm));
 applicationRouter.put("/:id/google-form", asyncHandler(saveGoogleForm));
 applicationRouter.get("/:id/document", asyncHandler(downloadDocument));

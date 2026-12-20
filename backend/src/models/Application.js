@@ -30,10 +30,20 @@ const applicationSchema = new mongoose.Schema({
   document: fileSchema,
   googleForm: {
     url: String,
-    entryMap: { type: Map, of: String },
+    title: String,
+    // Alan yolları nokta içerdiği için (student.name) Map yerine dizi olarak saklanır.
+    mapping: { type: [new mongoose.Schema({ entryId: String, path: String, title: String }, { _id: false })], default: undefined },
     submittedAt: Date,
     lastError: String,
   },
+  // OCR'ın okuyamadığı (ör. el yazısı) belgelerde yöneticinin gözle kontrol ederek verdiği onay.
+  adminReview: {
+    approved: { type: Boolean, default: false },
+    note: String,
+    reviewedAt: Date,
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+  },
+  absentDays: { type: Number, min: 0, default: 0 },
   completedAt: Date,
   completedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
 }, { timestamps: true, minimize: false });

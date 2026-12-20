@@ -61,6 +61,7 @@
       return request(`/applications/${id}/document`, { method: "POST", body: form });
     },
     updateSchedule: (id, data) => request(`/applications/${id}/schedule`, json("PATCH", data)),
+    inspectGoogleForm: (id, url) => request(`/applications/${id}/google-form/inspect`, json("POST", { url })),
     saveGoogleForm: (id, data) => request(`/applications/${id}/google-form`, json("PUT", data)),
     adminStats: () => request("/admin/stats"),
     adminReports: () => request("/admin/reports"),
@@ -75,10 +76,12 @@
       for (const file of files) form.append("dataset", file);
       return request("/admin/dataset", { method: "POST", body: form });
     },
-    completeApplication: (id, force = false) => request(`/admin/applications/${id}/complete`, json("POST", { force })),
+    completeApplication: (id) => request(`/admin/applications/${id}/complete`, json("POST", {})),
+    approveApplication: (id, note) => request(`/admin/applications/${id}/approve`, json("POST", { note })),
+    applicationReport: (id) => request(`/admin/applications/${id}/report`),
+    generateEk17: (data) => request("/admin/ek17", json("POST", data)),
     deleteApplication: (id) => request(`/admin/applications/${id}`, { method: "DELETE" }),
-    exportApplications: () => request("/admin/applications/export.csv"),
-    ek17Url: (id) => `${baseUrl}/admin/applications/${id}/ek17`,
+    exportApplications: (query = "") => request(`/admin/applications/export.csv${query ? `?${query}` : ""}`),
     request,
   };
 })();

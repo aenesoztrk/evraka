@@ -1,6 +1,6 @@
 import { Application } from "../models/Application.js";
 import { processDocumentUpload, refreshApplicationValidation } from "../services/documentService.js";
-import { inspectGoogleForm, validateGoogleFormUrl } from "../services/googleFormService.js";
+import { assertRequiredQuestionsMapped, inspectGoogleForm, mappableFields, normalizeMapping } from "../services/googleFormService.js";
 import { calculateInternshipDays } from "../utils/date.js";
 import { AppError } from "../utils/AppError.js";
 import { writeAudit } from "../utils/audit.js";
@@ -46,8 +46,9 @@ export async function updateManualData(request, response) {
   application.manualData = normalizeManualPhones(request.body.manualData);
   application.internshipStart = application.manualData?.company?.startDate || application.internshipStart;
   application.internshipEnd = application.manualData?.company?.endDate || application.internshipEnd;
+  if (request.user.role !== "admin") application.adminReview = undefined;
   if (application.document?.originalName) await refreshApplicationValidation(application);
-  else {
+  else if (application.status !== "completed") {
     application.status = "draft";
     application.readiness = false;
   }
@@ -62,7 +63,7 @@ export async function uploadEk16(request, response) {
     applicationId: request.params.id,
     studentId: request.user._id,
     file: request.file,
-    stage: request.body.stage || "midterm",
+    stage: request.body.stage || "final",
     isAdmin: request.user.role === "admin",
   });
   await writeAudit(request, "DOCUMENT_UPLOADED", { entityType: "Application", entityId: application._id, metadata: { stage: application.stage, fileName: request.file.originalname } });
@@ -83,22 +84,32 @@ export async function updateSchedule(request, response) {
   application.manualData.company.endDate = internshipEnd;
   application.markModified("manualData");
   application.calculatedInternshipDays = calculateInternshipDays(internshipStart, internshipEnd, application.selectedWeekdays);
+  if (request.user.role !== "admin") application.adminReview = undefined;
   if (application.document?.originalName) await refreshApplicationValidation(application);
   await application.save();
   response.json({ success: true, data: application });
 }
 
+/** Formun sorularını okur ve başlıklarından Ek-16 alanlarını önerir; kayıt yapmaz. */
+export async function previewGoogleForm(request, response) {
+  const application = await findOwnedApplication(request.params.id, request.user);
+  if (request.user.role !== "admin") application.assertStudentMutable();
+  const { url, title, questions } = await inspectGoogleForm(request.body.url);
+  response.json({ success: true, data: { url, title, questions, fields: mappableFields } });
+}
+
 export async function saveGoogleForm(request, response) {
   const application = await findOwnedApplication(request.params.id, request.user);
   if (request.user.role !== "admin") application.assertStudentMutable();
-  if (!validateGoogleFormUrl(request.body.url)) throw new AppError("Geçerli bir Google Forms URL’si girin.", 422);
-  const entryMap = request.body.entryMap || {};
-  if (!Object.keys(entryMap).length || Object.values(entryMap).some((entryId) => !/^entry\.\d+$/.test(String(entryId)))) throw new AppError("En az bir geçerli entry.123456 alan eşlemesi girin.", 422);
-  const inspection = await inspectGoogleForm(request.body.url);
-  application.googleForm = { url: request.body.url, entryMap };
+  const form = await inspectGoogleForm(request.body.url);
+  const mapping = normalizeMapping(request.body.mapping);
+  const knownEntries = new Set(form.questions.map((question) => question.entryId));
+  if (mapping.some((item) => !knownEntries.has(item.entryId))) throw new AppError("Eşleme bu formdaki sorularla uyuşmuyor. Soruları yeniden getirin.", 422);
+  assertRequiredQuestionsMapped(form.questions, mapping);
+  application.googleForm = { url: form.url, title: form.title, mapping };
   await application.save();
-  const savedForm = typeof application.googleForm?.toObject === "function" ? application.googleForm.toObject() : application.googleForm;
-  response.json({ success: true, data: { ...savedForm, inspection } });
+  await writeAudit(request, "GOOGLE_FORM_SAVED", { entityType: "Application", entityId: application._id });
+  response.json({ success: true, data: application.googleForm });
 }
 
 export async function downloadDocument(request, response) {

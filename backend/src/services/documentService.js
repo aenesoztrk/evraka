@@ -72,8 +72,16 @@ function mergeDeep(target, source) {
   return output;
 }
 
-export async function refreshApplicationValidation(application) {
-  application.comparisonReport = compareManualAndExtracted(application.manualData, application.extractedData || {});
+/** Yeniden doğrulama sonucuna göre statüyü belirler. Tamamlanan kayıt yeniden açılmaz; öğrenci kilidi korunur. */
+export function resolveStatus({ wasCompleted, stage, ready }) {
+  if (wasCompleted) return "completed";
+  if (stage !== "final") return "uploaded";
+  return ready ? "approved" : "error";
+}
+
+export async function refreshApplicationValidation(application, { wasCompleted = application.status === "completed" } = {}) {
+  const usedOcr = String(application.extractionMeta?.method || "").includes("ocr");
+  application.comparisonReport = compareManualAndExtracted(application.manualData, application.extractedData || {}, { tolerant: usedOcr });
   if (application.stage === "final") {
     const currentUser = await User.findById(application.student).select("+identityNo");
     // Manuel form henüz doldurulmadıysa belgeden okunan, o da yoksa hesaptaki öğrenci numarasıyla aranır.
@@ -84,12 +92,13 @@ export async function refreshApplicationValidation(application) {
     const contextData = mergeDeep(application.extractedData, application.manualData);
     application.validationReport = validatorEngine.run({ data: contextData, application, extractionMeta: application.extractionMeta || {}, datasetRecord, currentUser });
     const blockingComparison = application.comparisonReport.some((item) => ["mismatch", "missing-document", "missing-manual"].includes(item.status));
-    application.readiness = validatorEngine.isReady(application.validationReport) && !blockingComparison;
+    application.readiness = Boolean(application.adminReview?.approved) || (validatorEngine.isReady(application.validationReport) && !blockingComparison);
   } else {
     application.validationReport = midtermReport(application.extractionMeta);
-    application.readiness = true;
+    // Ön kontrol yalnızca dosyayı denetler; belge final analizinden geçmeden teslime hazır sayılmaz.
+    application.readiness = false;
   }
-  application.status = application.readiness ? "approved" : "error";
+  application.status = resolveStatus({ wasCompleted, stage: application.stage, ready: application.readiness });
   return application;
 }
 
@@ -101,7 +110,7 @@ export async function processDocumentUpload({ applicationId, studentId, file, st
   if (!isAdmin && String(application.student) !== String(studentId)) throw new AppError("Bu başvuruya erişemezsiniz.", 403);
   if (!isAdmin) application.assertStudentMutable();
 
-  application.status = "reviewing";
+  const wasCompleted = application.status === "completed";
   const processingPlan = documentProcessingPlan(stage, file.mimetype);
   application.stage = processingPlan.stage;
   application.document = {
@@ -111,9 +120,13 @@ export async function processDocumentUpload({ applicationId, studentId, file, st
     sha256: crypto.createHash("sha256").update(file.buffer).digest("hex"),
     data: file.buffer,
   };
+  application.adminReview = undefined;
+  application.status = "uploaded";
   await application.save();
 
   try {
+    application.status = "reviewing";
+    await application.save();
     const extraction = processingPlan.deferEntireReader
       ? { data: {}, text: "", meta: { method: "image-ocr-deferred", processedPages: 0, requiresOcr: true, approvalAnalysisAvailable: false } }
       : await DocumentReaderFactory.create(file.mimetype).read(file, {
@@ -123,7 +136,7 @@ export async function processDocumentUpload({ applicationId, studentId, file, st
     if (application.stage === "final") assertEk16Content(extraction.text);
     application.extractedData = extraction.data;
     application.extractionMeta = extraction.meta;
-    await refreshApplicationValidation(application);
+    await refreshApplicationValidation(application, { wasCompleted });
 
     const start = getPath(application.manualData, "company.startDate");
     const end = getPath(application.manualData, "company.endDate");
@@ -133,7 +146,10 @@ export async function processDocumentUpload({ applicationId, studentId, file, st
     await application.save();
     return application;
   } catch (error) {
-    application.status = "error";
+    application.status = wasCompleted ? "completed" : "error";
+    application.readiness = false;
+    application.validationReport = [];
+    application.comparisonReport = [];
     application.extractionMeta = { ...(application.extractionMeta || {}), error: error.message };
     await application.save();
     throw error;

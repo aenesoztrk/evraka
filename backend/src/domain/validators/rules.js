@@ -98,6 +98,7 @@ export class AcademicDateRule extends ValidationRule {
     const match = academicYear.match(/(20\d{2})\s*[-/]\s*(20\d{2})/);
     const issues = [];
     if (!match || Number(match[2]) !== Number(match[1]) + 1) issues.push("Öğretim yılı ardışık iki yıl olmalıdır.");
+    if (!/\b(?:guz|bahar|yaz)\b/.test(normalizeText(academicYear))) issues.push("Yarıyıl bilgisi eksik. Örnek: 2026-2027 Güz.");
     const start = getPath(data, "company.startDate") || application.internshipStart;
     const end = getPath(data, "company.endDate") || application.internshipEnd;
     const leadDays = daysBetween(application.createdAt, start);
@@ -107,11 +108,14 @@ export class AcademicDateRule extends ValidationRule {
     if (match && startDate && endDate) {
       const firstYear = Number(match[1]);
       const lastYear = Number(match[2]);
-      if (startDate.getUTCFullYear() < firstYear || startDate.getUTCFullYear() > lastYear || endDate.getUTCFullYear() < firstYear || endDate.getUTCFullYear() > lastYear) issues.push("Staj tarihleri öğretim yılıyla uyumlu değildir.");
+      // Öğretim yılı eylülde başlar; yaz stajları izleyen eylül sonuna kadar aynı öğretim yılına sayılır.
+      const yearStart = new Date(Date.UTC(firstYear, 8, 1));
+      const yearEnd = new Date(Date.UTC(lastYear, 8, 30));
+      if (startDate < yearStart || endDate > yearEnd) issues.push(`Staj tarihleri ${firstYear}-${lastYear} öğretim yılıyla uyumlu değildir.`);
     }
     const suggestedSubmissionDate = startDate ? new Date(startDate.getTime() - 30 * 86_400_000).toISOString().slice(0, 10) : undefined;
     if (leadDays !== null && leadDays < 30) issues.push(`Belge başlangıçtan en az 30 gün önce teslim edilmelidir. Önerilen son teslim: ${suggestedSubmissionDate}.`);
-    return issues.length ? this.result("error", issues.join(" "), "company.startDate", { suggestedSubmissionDate, leadDays }) : this.result("success", "Öğretim yılı, tarih sırası ve 30 gün teslim kuralı uygun.", undefined, { suggestedSubmissionDate, leadDays });
+    return issues.length ? this.result("error", issues.join(" "), "company.startDate", { suggestedSubmissionDate, leadDays }) : this.result("success", "Öğretim yılı, yarıyıl, tarih sırası ve 30 gün teslim kuralı uygun.", undefined, { suggestedSubmissionDate, leadDays });
   }
 }
 
@@ -133,22 +137,38 @@ export class InternshipDaysRule extends ValidationRule {
 export class EmployerApprovalRule extends ValidationRule {
   constructor() { super("APPROVALS", "İmza ve onay alanları"); }
   validate({ data, extractionMeta = {} }) {
-    const visualAnalysis = Boolean(extractionMeta.approvalAnalysisAvailable);
-    const manualStudentSigned = Boolean(getPath(data, "approvals.studentSigned"));
-    const manualAdvisorSigned = Boolean(getPath(data, "approvals.advisorSigned"));
-    const employerSigned = Boolean(getPath(data, "employer.signaturePresent")) || (visualAnalysis && Boolean(extractionMeta.employerSignatureSignal));
-    const employerStamped = Boolean(getPath(data, "employer.stampPresent")) || (visualAnalysis && Boolean(extractionMeta.employerStampSignal));
-    const issues = [];
-    if (manualStudentSigned) issues.push("Öğrenci onay kısmı boş olmalıdır.");
-    if (manualAdvisorSigned) issues.push("Staj danışmanı onay kısmı boş olmalıdır.");
-    if (!employerSigned || !employerStamped) issues.push("İşveren alanında imza ve kaşe bulunmalıdır.");
-    if (issues.length) return this.result("error", issues.join(" "), "approvals");
+    const analyzed = Boolean(extractionMeta.approvalAnalysisAvailable);
+    // Kutuların yeri etiketlerden bulunduysa sonuç kesindir; sabit sayfa oranlarıyla ölçüldüyse yalnızca uyarı üretir.
+    const located = analyzed && extractionMeta.approvalLayout !== "fixed-regions";
+    const errors = [];
+    const warnings = [];
 
-    const visualWarnings = [];
-    if (visualAnalysis && extractionMeta.studentApprovalSignal && !manualStudentSigned) visualWarnings.push("Öğrenci onay alanında mürekkep algılandı; alanın boş olduğunu görsel olarak kontrol edin.");
-    if (visualAnalysis && extractionMeta.advisorApprovalSignal && !manualAdvisorSigned) visualWarnings.push("Danışman onay alanında mürekkep algılandı; alanın boş olduğunu görsel olarak kontrol edin.");
-    return visualWarnings.length
-      ? this.result("warning", visualWarnings.join(" "), "approvals", { requiresManualReview: true })
+    for (const [path, signal, label] of [
+      ["approvals.studentSigned", "studentApprovalSignal", "Öğrenci onay kısmı"],
+      ["approvals.advisorSigned", "advisorApprovalSignal", "Staj danışmanı onay kısmı"],
+    ]) {
+      if (getPath(data, path)) errors.push(`${label} boş olmalıdır.`);
+      else if (located && extractionMeta[signal]) errors.push(`${label} boş olmalıdır; belgede imza algılandı.`);
+      else if (analyzed && extractionMeta[signal]) warnings.push(`${label} dolu görünüyor; alanın boş olduğunu görsel olarak kontrol edin.`);
+    }
+
+    for (const [path, signal, label] of [
+      ["employer.signaturePresent", "employerSignatureSignal", "imzası"],
+      ["employer.stampPresent", "employerStampSignal", "kaşesi"],
+    ]) {
+      if (analyzed && extractionMeta[signal]) continue;
+      const declared = Boolean(getPath(data, path));
+      // Öğrencinin "var" beyanı belgedeki eksik imza veya kaşenin yerine geçmez.
+      if (located) errors.push(`İşveren ${label} belgede algılanamadı.`);
+      else if (declared) warnings.push(`İşveren ${label} beyan edildi ancak bu dosyada otomatik doğrulanamadı; yönetici kontrol etmelidir.`);
+      else errors.push(`İşveren ${label} bulunmalıdır.`);
+    }
+
+    if (extractionMeta.employerSignatureUncertain) warnings.push("İşveren hücresinde tek resim var; imza ve kaşenin ikisini de içerdiğini kontrol edin.");
+
+    if (errors.length) return this.result("error", [...errors, ...warnings].join(" "), "approvals");
+    return warnings.length
+      ? this.result("warning", warnings.join(" "), "approvals", { requiresManualReview: true })
       : this.result("success", "Onay alanları beklenen durumda.");
   }
 }

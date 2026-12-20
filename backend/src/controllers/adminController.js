@@ -1,11 +1,14 @@
+import mongoose from "mongoose";
 import { Application } from "../models/Application.js";
 import { DatasetRecord } from "../models/DatasetRecord.js";
 import { User } from "../models/User.js";
 import { importDataset } from "../services/datasetService.js";
-import { createEk17Docx } from "../services/ek17Service.js";
+import { createEk17Workbook, ek17Heading, ek17MimeType, ek17Row } from "../services/ek17Service.js";
+import { createApplicationReport, reportMimeType } from "../services/reportService.js";
 import { submitGoogleForm } from "../services/googleFormService.js";
 import { AppError } from "../utils/AppError.js";
 import { writeAudit } from "../utils/audit.js";
+import { turkishSearchRegex } from "../utils/search.js";
 import { sendStoredFile } from "../utils/sendStoredFile.js";
 import { normalizeManualPhones } from "../utils/normalization.js";
 import { refreshApplicationValidation } from "../services/documentService.js";
@@ -19,26 +22,32 @@ export async function dashboardStats(_request, response) {
   response.json({ success: true, data: { total, completed, reviewing, error, students, datasets } });
 }
 
-export async function listApplications(request, response) {
-  const page = Math.max(1, Number(request.query.page) || 1);
-  const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
+/** Liste ve CSV çıktısı aynı filtreleri kullanır. */
+function applicationFilter(query) {
   const filter = {};
-  if (request.query.status) filter.status = request.query.status;
-  if (request.query.department) filter["manualData.student.department"] = request.query.department;
-  if (request.query.from || request.query.to) {
+  if (query.status) filter.status = String(query.status);
+  if (query.department) filter["manualData.student.department"] = turkishSearchRegex(query.department);
+  if (query.from || query.to) {
     filter.createdAt = {};
-    if (request.query.from) filter.createdAt.$gte = new Date(`${request.query.from}T00:00:00.000Z`);
-    if (request.query.to) filter.createdAt.$lte = new Date(`${request.query.to}T23:59:59.999Z`);
+    if (query.from) filter.createdAt.$gte = new Date(`${query.from}T00:00:00.000+03:00`);
+    if (query.to) filter.createdAt.$lte = new Date(`${query.to}T23:59:59.999+03:00`);
+    if (Object.values(filter.createdAt).some((date) => Number.isNaN(date.getTime()))) throw new AppError("Tarih filtresi geçersiz.", 422);
   }
-  if (request.query.search) {
-    const search = new RegExp(String(request.query.search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  if (query.search) {
+    const search = turkishSearchRegex(query.search);
     filter.$or = [{ "manualData.student.name": search }, { "manualData.student.studentNo": search }];
   }
-  const [items, total] = await Promise.all([
-    Application.find(filter).populate("student", "name email studentNo department").sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
-    Application.countDocuments(filter),
-  ]);
-  response.json({ success: true, data: { items, pagination: { page, limit, total, pages: Math.ceil(total / limit) } } });
+  return filter;
+}
+
+export async function listApplications(request, response) {
+  const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 20));
+  const filter = applicationFilter(request.query);
+  const total = await Application.countDocuments(filter);
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(pages, Math.max(1, Number(request.query.page) || 1));
+  const items = await Application.find(filter).populate("student", "name email studentNo department").sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit);
+  response.json({ success: true, data: { items, pagination: { page, limit, total, pages } } });
 }
 
 function csvCell(value) {
@@ -47,7 +56,7 @@ function csvCell(value) {
 }
 
 export async function exportApplications(request, response) {
-  const items = await Application.find().populate("student", "name email studentNo department").sort({ createdAt: -1 }).lean();
+  const items = await Application.find(applicationFilter(request.query)).populate("student", "name email studentNo department").sort({ createdAt: -1 }).lean();
   const rows = [["Öğrenci", "Öğrenci No", "Bölüm", "Durum", "Aşama", "Oluşturma Tarihi", "Hazır"]];
   for (const item of items) rows.push([
     item.manualData?.student?.name || item.student?.name,
@@ -144,18 +153,21 @@ export async function uploadTestDataset(request, response) {
 export async function completeApplication(request, response) {
   const application = await Application.findById(request.params.id);
   if (!application) throw new AppError("Başvuru bulunamadı.", 404);
-  if (application.stage !== "final" && !request.body?.force) throw new AppError("Başvuru tamamlanmadan önce final OCR ve doğrulama aşamasından geçirilmelidir.", 409);
-  if (!application.readiness && !request.body?.force) throw new AppError("Başvuru doğrulama kontrollerini geçmeden tamamlanamaz.", 409);
-  if ((!application.googleForm?.url || !application.googleForm?.entryMap?.size) && !request.body?.force) throw new AppError("Başvuru tamamlanmadan önce Google Form bağlantısı ve alan eşlemesi kaydedilmelidir.", 409);
-  if (application.googleForm?.url && application.googleForm?.entryMap?.size) {
+  if (application.status === "completed") throw new AppError("Başvuru zaten tamamlanmış.", 409);
+  if (application.stage !== "final") throw new AppError("Başvuru tamamlanmadan önce final OCR ve doğrulama aşamasından geçirilmelidir.", 409);
+  if (!application.readiness) throw new AppError("Başvuru doğrulama kontrollerini geçmeden tamamlanamaz.", 409);
+  if (!application.googleForm?.url || !application.googleForm?.mapping?.length) throw new AppError("Başvuru tamamlanmadan önce öğrenci Google Form bağlantısını ve alan eşlemesini kaydetmelidir.", 409);
+  // Önceki denemede gönderim başarılı olup kayıt yarım kaldıysa form ikinci kez doldurulmaz.
+  if (!application.googleForm.submittedAt) {
     try {
       const result = await submitGoogleForm(application.googleForm, application);
       application.googleForm.submittedAt = result.submittedAt;
       application.googleForm.lastError = undefined;
+      await application.save();
     } catch (error) {
       application.googleForm.lastError = error.message;
       await application.save();
-      throw new AppError(`Google Form gönderimi tamamlanamadı: ${error.message}`, 502);
+      throw new AppError(`Google Form gönderimi tamamlanamadı: ${error.message}`, 409);
     }
   }
   application.status = "completed";
@@ -166,16 +178,33 @@ export async function completeApplication(request, response) {
   response.json({ success: true, data: application });
 }
 
+/** Yönetici, OCR'ın okuyamadığı belgeyi gözle inceleyip gerekçe yazarak onaylar. */
+export async function approveApplication(request, response) {
+  const application = await Application.findById(request.params.id);
+  if (!application) throw new AppError("Başvuru bulunamadı.", 404);
+  if (application.status === "completed") throw new AppError("Tamamlanan başvuru yeniden onaylanamaz.", 409);
+  if (!application.document?.originalName || application.stage !== "final") throw new AppError("Yalnızca final analizinden geçen belgeler onaylanabilir.", 409);
+  const note = String(request.body?.note ?? "").trim();
+  if (note.length < 5) throw new AppError("İnceleme notu zorunludur (en az 5 karakter).", 422);
+  application.adminReview = { approved: true, note: note.slice(0, 500), reviewedAt: new Date(), reviewedBy: request.user._id };
+  await refreshApplicationValidation(application);
+  await application.save();
+  await writeAudit(request, "APPLICATION_MANUALLY_APPROVED", { entityType: "Application", entityId: application._id, metadata: { note: application.adminReview.note } });
+  response.json({ success: true, data: application });
+}
+
 export async function adminUpdateApplication(request, response) {
   const application = await Application.findById(request.params.id);
   if (!application) throw new AppError("Başvuru bulunamadı.", 404);
-  if (request.body.manualData) {
-    application.manualData = normalizeManualPhones(request.body.manualData);
+  const { manualData, status } = request.body || {};
+  if (status === "completed" && application.status !== "completed") throw new AppError("Başvuru yalnızca tamamlama işlemiyle “Tamamlandı” durumuna geçirilebilir.", 409);
+  if (manualData) {
+    application.manualData = normalizeManualPhones(manualData);
     application.internshipStart = application.manualData?.company?.startDate || application.internshipStart;
     application.internshipEnd = application.manualData?.company?.endDate || application.internshipEnd;
     if (application.document?.originalName) await refreshApplicationValidation(application);
   }
-  if (request.body.status) application.status = request.body.status;
+  if (status) application.status = status;
   await application.save();
   await writeAudit(request, "ADMIN_APPLICATION_UPDATED", { entityType: "Application", entityId: application._id });
   response.json({ success: true, data: application });
@@ -188,12 +217,56 @@ export async function adminDeleteApplication(request, response) {
   response.status(204).end();
 }
 
-export async function downloadEk17(request, response) {
-  const application = await Application.findById(request.params.id);
-  if (!application) throw new AppError("Başvuru bulunamadı.", 404);
-  if (application.status !== "completed") throw new AppError("Ek-17 yalnızca tamamlanan başvurudan oluşturulabilir.", 409);
-  const buffer = await createEk17Docx(application);
-  response.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
-  response.setHeader("Content-Disposition", `attachment; filename="EK-17-${application._id}.docx"`);
+async function findCompletedApplications(ids) {
+  const uniqueIds = [...new Set((Array.isArray(ids) ? ids : []).map(String))];
+  if (!uniqueIds.length || uniqueIds.length > 200 || uniqueIds.some((id) => !mongoose.isValidObjectId(id))) throw new AppError("Ek-17 için geçerli başvurular seçin.", 422);
+  const found = await Application.find({ _id: { $in: uniqueIds } });
+  if (found.length !== uniqueIds.length) throw new AppError("Seçilen başvurulardan bazıları bulunamadı.", 404);
+  if (found.some((item) => item.status !== "completed")) throw new AppError("Ek-17 yalnızca tamamlanan başvurulardan oluşturulabilir.", 409);
+  const byId = new Map(found.map((item) => [String(item._id), item]));
+  return uniqueIds.map((id) => byId.get(id));
+}
+
+function sendFile(response, buffer, mimeType, fileName) {
+  response.setHeader("Content-Type", mimeType);
+  response.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+  response.setHeader("Cache-Control", "private, no-store");
   response.send(buffer);
+}
+
+export async function previewEk17(request, response) {
+  const applications = await findCompletedApplications(request.body?.applicationIds);
+  response.json({ success: true, data: { heading: ek17Heading(applications), rows: applications.map(ek17Row) } });
+}
+
+export async function generateEk17(request, response) {
+  const { applicationIds, absentDays = {}, preparer = {} } = request.body || {};
+  const applications = await findCompletedApplications(applicationIds);
+  const heading = ek17Heading(applications);
+  for (const application of applications) {
+    const value = absentDays[String(application._id)];
+    if (value === undefined || value === "") continue;
+    const days = Number(value);
+    if (!Number.isInteger(days) || days < 0 || days > 366) throw new AppError("Devam edilmeyen gün sayısı 0 veya daha büyük bir tam sayı olmalıdır.", 422);
+    if (application.absentDays !== days) { application.absentDays = days; await application.save(); }
+  }
+  const buffer = await createEk17Workbook(applications, {
+    preparer: { name: String(preparer.name ?? "").trim().slice(0, 120), phone: String(preparer.phone ?? "").trim().slice(0, 40) },
+  });
+  await writeAudit(request, "EK17_GENERATED", { entityType: "Application", metadata: { applicationIds: applications.map((item) => String(item._id)) } });
+  sendFile(response, buffer, ek17MimeType, `EK-17 ${heading.department} ${heading.academicYear}.xlsx`);
+}
+
+export async function downloadEk17(request, response) {
+  const applications = await findCompletedApplications([request.params.id]);
+  const buffer = await createEk17Workbook(applications, { preparer: { name: request.user.name, phone: request.user.phone } });
+  await writeAudit(request, "EK17_GENERATED", { entityType: "Application", entityId: applications[0]._id });
+  sendFile(response, buffer, ek17MimeType, `EK-17-${applications[0]._id}.xlsx`);
+}
+
+export async function downloadApplicationReport(request, response) {
+  const application = await Application.findById(request.params.id).populate("student", "name email studentNo department");
+  if (!application) throw new AppError("Başvuru bulunamadı.", 404);
+  const buffer = await createApplicationReport(application);
+  sendFile(response, buffer, reportMimeType, `Kontrol-Raporu-${application._id}.docx`);
 }

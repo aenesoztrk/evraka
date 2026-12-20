@@ -6,7 +6,9 @@ const state = {
   session: window.EvraqaApi.getSession(),
   application: null,
   adminApplications: [],
-  ek17ApplicationId: null,
+  ek17: { selected: [], absentDays: {}, preparer: null },
+  applicationPage: 1,
+  formInspection: null,
   datasetImport: null,
   datasetUploading: false,
   datasetRecords: null,
@@ -92,7 +94,7 @@ const studentOverviewTemplate = () => {
   const suggestedDeadline = deadlineResult?.details?.suggestedSubmissionDate ? new Date(deadlineResult.details.suggestedSubmissionDate).toLocaleDateString("tr-TR") : "Takvim bilgisi bekleniyor";
   return `
   <div class="dashboard-page-head">
-    <div><h2>Günaydın, ${userProfiles.student.shortName} 👋</h2><p>Ek-16 başvurundaki son durumu ve yapman gerekenleri burada görebilirsin.</p></div>
+    <div><h2>Merhaba, ${escapeHtml(userProfiles.student.shortName)} 👋</h2><p>Ek-16 başvurundaki son durumu ve yapman gerekenleri burada görebilirsin.</p></div>
     <div class="page-head-actions"><button class="dash-secondary" data-nav="report">Raporu görüntüle</button><button class="dash-primary" data-open-upload>＋ Yeni evrak yükle</button></div>
   </div>
   <div class="stats-row">
@@ -217,7 +219,7 @@ const manualFormTemplate = () => `
       <label>Bölüm<input class="form-control" name="student.department" value="${nestedValue("student.department", state.session?.user?.department)}" required></label>
       <label>Önceki staj gün sayısı<input class="form-control" name="student.previousInternshipDays" type="number" min="0" value="${nestedValue("student.previousInternshipDays", 0)}" required></label>
       <label>Doğum tarihi<input class="form-control" name="student.birthDate" type="date" value="${nestedValue("student.birthDate")}" required></label>
-      <label>Öğretim yılı<input class="form-control" name="student.academicYear" placeholder="2026-2027 Güz" value="${nestedValue("student.academicYear", "2026-2027 Güz")}" required></label>
+      <label>Öğretim yılı<input class="form-control" name="student.academicYear" placeholder="2026-2027 Güz" pattern="20\\d{2}\\s*-\\s*20\\d{2}\\s+(Güz|Bahar|Yaz)" title="Öğretim yılını yarıyılla birlikte yazın. Örnek: 2026-2027 Bahar" value="${nestedValue("student.academicYear", "2026-2027 Güz")}" required></label>
       <label>Sağlık yardım statüsü<select class="form-control" name="student.healthStatus" required>${[1,2,3,4,5,6].map(n=>`<option value="${n}" ${String(n)===nestedValue("student.healthStatus")?"selected":""}>${n}. seçenek</option>`).join("")}</select></label>
       <label>E-posta<input class="form-control" name="student.email" type="email" value="${nestedValue("student.email", state.session?.user?.email)}" required></label>
       ${phoneControl("student.phone", nestedRawValue("student.phone", state.session?.user?.phone))}
@@ -259,8 +261,12 @@ const reportTemplate = () => {
   const combined = [
     // Eski kayıtlarda saklanan "Vize dosya kontrolü" başlığı da sade adıyla gösterilir.
     ...validation.map(item => ({ title: item.code === "MIDTERM_FILE" ? "Dosya kontrolü" : item.title, message: item.message, status: item.status })),
-    ...comparison.filter(item => item.status !== "match" && item.status !== "missing-both").map(item => ({ title: `${item.label} karşılaştırması`, message: `Form: ${item.manual || "boş"} · Belge: ${item.extracted || "boş"}`, status: isFinal && item.status === "mismatch" ? "error" : "warning" })),
+    ...comparison.filter(item => item.status !== "match" && item.status !== "missing-both").map(item => ({ title: `${item.label} karşılaştırması`, message: `Form: ${displayValue(item.manual)} · Belge: ${displayValue(item.extracted)}${item.status === "similar" ? " · OCR yakın eşleşme buldu" : ""}`, status: isFinal && ["mismatch", "missing-document", "missing-manual"].includes(item.status) ? "error" : "warning" })),
   ];
+  const review = application?.adminReview?.approved ? application.adminReview : null;
+  const isAdmin = state.role === "admin";
+  const fileAccepted = !isFinal && validation.length > 0 && validation.every(item => item.status === "success");
+  const badge = isFinal ? (application?.readiness ? "Teslime hazır" : "Düzeltme gerekli") : fileAccepted ? "Dosya uygun" : "Analiz bekleniyor";
   // Skor tüm kontrollerden hesaplanır: kurallar + form/belge alan karşılaştırmaları.
   const success = validation.filter(item => item.status === "success").length + comparison.filter(item => item.status === "match").length;
   const warning = combined.filter(item => item.status === "warning").length;
@@ -272,11 +278,24 @@ const reportTemplate = () => {
   const scoreCaption = analyzed ? `${total} kontrolün ${success} tanesi başarılı.` : "Belge yüklendiğinde skor hesaplanır.";
   const rows = combined.length ? combined : [{ title: "Henüz analiz yapılmadı", message: "Önce bilgi formunu kaydet ve Ek-16 belgesini yükle.", status: "warning" }];
   return `
-  <div class="dashboard-page-head"><div><h2>Kontrol raporu</h2><p>${escapeHtml(application?.document?.originalName || "Belge yüklenmedi")} · ${isFinal ? "Final doğrulamaları" : "Dosya kontrolü ve alan karşılaştırması"}</p></div><div class="page-head-actions">${application?.document?.originalName ? `<button class="dash-secondary" data-view-document="${escapeHtml(application._id)}">▤ Belgeyi görüntüle</button>` : ""}<button class="dash-secondary" data-nav="manual">Bilgileri düzenle</button><button class="dash-primary" data-open-upload>⇧ ${application?.document ? "Yeniden yükle" : "Belge yükle"}</button></div></div>
+  <div class="dashboard-page-head"><div><h2>Kontrol raporu</h2><p>${escapeHtml(application?.document?.originalName || "Belge yüklenmedi")} · ${isFinal ? "Final doğrulamaları" : "Dosya kontrolü ve alan karşılaştırması"}</p></div><div class="page-head-actions">${application?.document?.originalName ? `<button class="dash-secondary" data-view-document="${escapeHtml(application._id)}">▤ Belgeyi görüntüle</button>` : ""}${isAdmin && application?.document?.originalName ? `<button class="dash-secondary" data-download-report="${escapeHtml(application._id)}">↓ Raporu indir</button>` : ""}<button class="dash-secondary" data-nav="manual">Bilgileri düzenle</button>${isAdmin ? reviewActionsTemplate(application) : `<button class="dash-primary" data-open-upload>⇧ ${application?.document ? "Yeniden yükle" : "Belge yükle"}</button>`}</div></div>
+  ${review ? `<div class="locked-note review-note"><span>✓</span> Yönetici belgeyi gözle inceleyip onayladı (${new Date(review.reviewedAt).toLocaleString("tr-TR")}): ${escapeHtml(review.note)}</div>` : ""}
   <article class="panel-card"><div class="validation-summary"><div class="score-large ${scoreTone}" style="--score:${score ?? 0}%" role="img" aria-label="${score === null ? "Skor henüz hesaplanmadı" : `Skor yüzde ${score}`}"><span><strong>${score ?? "—"}</strong>${score === null ? "" : "<small>%</small>"}</span></div><div><div class="panel-card-head"><div><h3>${isFinal ? "Belge hazırlık skoru" : "Dosya uygunluğu"}</h3><p>${escapeHtml(scoreCaption)} ${isFinal ? (application?.readiness ? "Belge teslime hazır." : "Eksik ve uyuşmayan alanları düzelttikten sonra yeniden analiz et.") : "Dosya kontrolleri sonucu belirler; alan farkları bilgi amaçlı raporlanır."}</p></div></div><div class="summary-counts"><div class="summary-count ok"><b>${success}</b><span>Başarılı</span></div><div class="summary-count warn"><b>${warning}</b><span>Uyarı</span></div><div class="summary-count error"><b>${error}</b><span>Hata</span></div></div></div></div></article>
-  <article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Kontrol sonuçları</h3><p>Manuel bilgiler, belge alanları ve doğrulama kuralları</p></div><span class="status-badge ${application?.readiness ? "complete" : "error"}">${application?.readiness ? (isFinal ? "Teslime hazır" : "Dosya uygun") : "Düzeltme gerekli"}</span></div><div class="results-list">${rows.map(item => { const css = item.status === "success" ? "ok" : item.status === "warning" ? "warn" : "error"; return `<div class="result-row ${css}"><i>${css === "ok" ? "✓" : "!"}</i><div><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.message)}</span></div><em>${css === "ok" ? "Başarılı" : css === "warn" ? "Bilgi" : "Düzelt"}</em></div>`; }).join("")}</div></article>
+  <article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Kontrol sonuçları</h3><p>Manuel bilgiler, belge alanları ve doğrulama kuralları</p></div><span class="status-badge ${application?.readiness || fileAccepted ? "complete" : "error"}">${badge}</span></div><div class="results-list">${rows.map(item => { const css = item.status === "success" ? "ok" : item.status === "warning" ? "warn" : "error"; return `<div class="result-row ${css}"><i>${css === "ok" ? "✓" : "!"}</i><div><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.message)}</span></div><em>${css === "ok" ? "Başarılı" : css === "warn" ? "Bilgi" : "Düzelt"}</em></div>`; }).join("")}</div></article>
   ${uploadedDocumentCardTemplate(application)}`;
 };
+
+function displayValue(value) {
+  if (typeof value === "boolean") return value ? "Evet" : "Hayır";
+  return value === "" || value === undefined || value === null ? "boş" : value;
+}
+
+function reviewActionsTemplate(application) {
+  if (!application?._id || application.status === "completed") return "";
+  const id = escapeHtml(application._id);
+  const canApprove = application.stage === "final" && application.document?.originalName && !application.readiness;
+  return `${canApprove ? `<button class="dash-secondary" data-approve-application="${id}">İnceledim, onayla</button>` : ""}<button class="dash-primary" data-complete="${id}" ${application.readiness ? "" : "disabled title=\"Önce doğrulama hataları giderilmeli veya belge yönetici tarafından onaylanmalı\""}>✓ Tamamla</button>`;
+}
 
 function formatFileSize(bytes) {
   if (!bytes) return "—";
@@ -287,7 +306,7 @@ function uploadedDocumentCardTemplate(application) {
   const file = application?.document;
   if (!file?.originalName) return "";
   const meta = application.extractionMeta || {};
-  const methods = { "pdf-text": "PDF metni", "pdf-text-visual-approval": "PDF metni + görsel onay analizi", "pdf-tesseract-ocr": "PDF OCR", "tesseract-ocr": "Görsel OCR", "docx-parser": "Word belgesi", "legacy-doc-parser": "Eski Word belgesi" };
+  const methods = { "pdf-text": "PDF metni", "pdf-text-visual-approval": "PDF metni + görsel onay analizi", "pdf-tesseract-ocr": "PDF OCR", "tesseract-ocr": "Görsel OCR", "docx-table-parser": "Word belgesi", "legacy-doc-parser": "Eski Word belgesi" };
   const details = [
     ["Dosya", file.originalName],
     ["Tür / boyut", `${file.mimeType || "—"} · ${formatFileSize(file.size)}`],
@@ -312,7 +331,7 @@ const scheduleTemplate = () => {
   <div class="dashboard-page-head"><div><h2>Staj takvimi</h2><p>Staj tarih aralığını ve haftalık çalışma günlerini seç; sistem gün sayısını hesaplasın.</p></div><div class="page-head-actions"><button class="dash-primary" data-save-schedule>Değişiklikleri kaydet</button></div></div>
   <div class="schedule-grid">
     <article class="panel-card">
-      <div class="panel-card-head"><div><h3>Tarih aralığı</h3><p>Öğretim yılı: 2026–2027 Güz</p></div></div>
+      <div class="panel-card-head"><div><h3>Tarih aralığı</h3><p>Öğretim yılı: ${escapeHtml(application?.manualData?.student?.academicYear || "—")}</p></div></div>
       <div class="schedule-grid"><div class="form-group"><label for="start-date">Başlangıç tarihi</label><input class="form-control" id="start-date" type="date" value="${start}"></div><div class="form-group"><label for="end-date">Bitiş tarihi</label><input class="form-control" id="end-date" type="date" value="${end}"></div></div>
       <div class="form-group" style="margin-top:18px"><label>Haftalık staj günleri</label><div class="day-selector">${[[1,"Pazartesi"],[2,"Salı"],[3,"Çarşamba"],[4,"Perşembe"],[5,"Cuma"],[6,"Cumartesi"],[0,"Pazar"]].map(([number,day])=>`<button class="${selected.includes(number)?"selected":""}" data-day="${day}">${day.slice(0,3)}</button>`).join("")}</div></div>
       <div class="calculation-box"><div><b>${application?.calculatedInternshipDays ?? 0}</b><span>Hesaplanan staj günü</span></div><div><b>${selected.length}</b><span>Haftalık gün</span></div><div><b>${application?.manualData?.company?.internshipDays ?? "—"}</b><span>Belgede beyan edilen</span></div></div>
@@ -327,29 +346,36 @@ const scheduleTemplate = () => {
   </div>`;
 };
 
-function googleEntry(path) {
-  const map = state.application?.googleForm?.entryMap || {};
-  return escapeHtml(map[path] || "");
+const questionTypeLabels = { short: "Kısa yanıt", paragraph: "Paragraf", choice: "Çoktan seçmeli", dropdown: "Açılır liste", checkbox: "Onay kutusu", scale: "Ölçek", grid: "Tablo", date: "Tarih", time: "Saat", file: "Dosya yükleme", other: "Diğer" };
+
+function formMappingTemplate() {
+  const form = state.formInspection;
+  if (!form) {
+    const saved = state.application?.googleForm;
+    if (!saved?.mapping?.length) return `<div class="locked-note"><span>i</span> Bağlantıyı yapıştırıp soruları getir. Sistem form sorularını Ek-16 alanlarıyla kendisi eşleştirir; sen yalnızca kontrol edersin.</div>`;
+    const sent = saved.submittedAt ? `Yanıt ${new Date(saved.submittedAt).toLocaleString("tr-TR")} tarihinde forma kaydedildi.` : "Başvuru tamamlandığında yanıt otomatik gönderilecek.";
+    return `<div class="locked-note"><span>✓</span> <b>${escapeHtml(saved.title || "Google Form")}</b> kayıtlı, ${saved.mapping.length} soru eşleştirildi. ${sent}</div>${saved.lastError ? `<div class="locked-note form-error"><span>!</span> Son gönderim hatası: ${escapeHtml(saved.lastError)}</div>` : ""}`;
+  }
+  const savedPaths = Object.fromEntries((state.application?.googleForm?.mapping || []).map(item => [item.entryId, item.path]));
+  const rows = form.questions.map(question => {
+    const unsupported = ["file", "grid", "time"].includes(question.type);
+    const current = savedPaths[question.entryId] || question.suggestion;
+    const options = form.fields.map(field => `<option value="${escapeHtml(field.path)}" ${field.path === current ? "selected" : ""}>${escapeHtml(field.label)}</option>`).join("");
+    return `<div class="mapping-row ${question.required && !current ? "missing" : ""}"><div><b>${escapeHtml(question.title)}${question.required ? " <em>*</em>" : ""}</b><span>${questionTypeLabels[question.type] || "Diğer"}${question.required ? " · zorunlu" : ""}</span></div>${unsupported ? `<span class="mapping-unsupported">Otomatik doldurulamaz</span>` : `<select class="form-control" data-mapping-entry="${escapeHtml(question.entryId)}" data-mapping-title="${escapeHtml(question.title)}" aria-label="${escapeHtml(question.title)} için Ek-16 alanı"><option value="">Boş bırak</option>${options}</select>`}</div>`;
+  }).join("");
+  return `<div class="panel-card-head mapping-head"><div><h3>${escapeHtml(form.title)}</h3><p>${form.questions.length} soru bulundu. Eşleşmeleri kontrol edip kaydet.</p></div><button class="dash-primary" data-save-mapping>Eşleştirmeyi kaydet</button></div><div class="mapping-list">${rows}</div>`;
 }
 
-const googleFormFields = [
-  ["student.name", "Ad soyad"], ["student.studentNo", "Öğrenci no"], ["student.identityNo", "Kimlik no"],
-  ["student.nationality", "Uyruk"], ["student.department", "Bölüm"], ["student.academicYear", "Öğretim yılı"],
-  ["student.email", "Öğrenci e-posta"], ["student.phone", "Öğrenci telefon"], ["company.name", "Kurum adı"],
-  ["company.startDate", "Başlangıç tarihi"], ["company.endDate", "Bitiş tarihi"], ["company.internshipDays", "Staj gün sayısı"],
-  ["company.address", "Kurum adresi"], ["company.engineerCount", "Mühendis sayısı"], ["employer.name", "İşveren / yetkili"],
-  ["employer.title", "Görev / unvan"],
-];
-
-const formTemplate = () => `
-  <div class="dashboard-page-head"><div><h2>Google Form bağlantısı</h2><p>Belgen tamamlandığında bilgilerin aktarılacağı form adresini ekle.</p></div></div>
+const formTemplate = () => {
+  const locked = state.application?.status === "completed";
+  return `
+  <div class="dashboard-page-head"><div><h2>Google Form bağlantısı</h2><p>Belgen tamamlandığında bilgilerin aktarılacağı staj evrakı teslim formunu ekle.</p></div></div>
   <article class="panel-card url-card">
-    <div class="panel-card-head"><div><h3>Form URL’si</h3><p>Bağlantı biçimi kaydetmeden önce kontrol edilir.</p></div></div>
-    <div class="form-group"><label for="form-url">Google Form bağlantısı</label><div class="url-field"><input class="form-control" id="form-url" type="url" placeholder="https://docs.google.com/forms/d/e/.../viewform" value="${escapeHtml(state.application?.googleForm?.url || "")}"><button class="dash-primary" data-validate-url>Bağlantıyı kaydet</button></div></div>
-    <div class="manual-fields" style="margin-top:18px">${googleFormFields.map(([path, label]) => `<label>${label} entry kimliği<input class="form-control" data-entry-path="${path}" placeholder="entry.123456" value="${googleEntry(path)}"></label>`).join("")}</div>
-    <div class="url-status" id="url-status"><span>!</span> Formdaki her alanın entry.123456 kimliğini eşleştir ve kaydet.</div>
-    <div class="info-list" style="margin-top:24px"><div class="info-item"><i>i</i><div><b>Otomatik aktarım</b><span>Başvuru “Tamamlandı” durumuna geçtiğinde eşlenen alanlar formResponse adresine gönderilir.</span></div></div><div class="info-item"><i>✓</i><div><b>Güvenli işlem</b><span>Gönderim sonucu ve hata mesajı başvuru kaydında saklanır.</span></div></div></div>
+    <div class="panel-card-head"><div><h3>Form bağlantısı</h3><p>docs.google.com/forms veya forms.gle bağlantısı</p></div></div>
+    <div class="form-group"><label for="form-url">Google Form URL’si</label><div class="url-field"><input class="form-control" id="form-url" type="url" placeholder="https://docs.google.com/forms/d/e/.../viewform" value="${escapeHtml(state.formInspection?.url || state.application?.googleForm?.url || "")}" ${locked ? "disabled" : ""}><button class="dash-primary" data-inspect-form ${locked ? "disabled" : ""}>Soruları getir</button></div></div>
+    <div id="form-mapping" style="margin-top:20px">${formMappingTemplate()}</div>
   </article>`;
+};
 
 const profileTemplate = (role = state.role) => {
   const profile = userProfiles[role];
@@ -362,7 +388,7 @@ const profileTemplate = (role = state.role) => {
   const phone = splitPhone(user.phone);
   const phoneEditor = role === "student" ? `<form id="profile-phone-form" class="profile-phone-editor"><div><strong>Telefon numarasını güncelle</strong><p>Numara ülke koduyla birlikte tek biçimde kaydedilir.</p></div><div class="phone-input-group"><select class="form-control country-code" name="phoneCountryCode" aria-label="Ülke kodu">${countryOptions(phone.countryCode)}</select><input class="form-control" name="phone" inputmode="tel" value="${escapeHtml(phone.localNumber)}" placeholder="532 123 45 67" required><button class="dash-primary" type="submit">Güncelle</button></div></form>` : "";
   return `<div class="dashboard-page-head"><div><h2>${role === "student" ? "Profil bilgilerim" : "Yönetici profili"}</h2><p>${role === "student" ? "Hesap oluştururken kaydettiğin bilgiler." : "Yönetici hesap ve yetki bilgilerinin özeti."}</p></div></div>
-  <div class="profile-grid"><article class="panel-card profile-card"><div class="profile-big-avatar">${profile.initials}</div><h3>${profile.name}</h3><p>${profile.number}</p><span class="status-badge complete">Aktif hesap</span></article><article class="panel-card"><div class="panel-card-head"><div><h3>Kayıtlı bilgiler</h3><p>Hesap oluşturma: ${user.createdAt ? new Date(user.createdAt).toLocaleDateString("tr-TR") : "—"}</p></div></div><div class="profile-data">${fields.map(([label,value])=>`<div class="data-field"><span>${label}</span><b>${value}</b></div>`).join("")}</div>${phoneEditor}</article></div>`;
+  <div class="profile-grid"><article class="panel-card profile-card"><div class="profile-big-avatar">${profile.initials}</div><h3>${escapeHtml(profile.name)}</h3><p>${escapeHtml(profile.number)}</p><span class="status-badge complete">Aktif hesap</span></article><article class="panel-card"><div class="panel-card-head"><div><h3>Kayıtlı bilgiler</h3><p>Hesap oluşturma: ${user.createdAt ? new Date(user.createdAt).toLocaleDateString("tr-TR") : "—"}</p></div></div><div class="profile-data">${fields.map(([label,value])=>`<div class="data-field"><span>${label}</span><b>${escapeHtml(value)}</b></div>`).join("")}</div>${phoneEditor}</article></div>`;
 };
 
 const adminOverviewTemplate = () => `
@@ -395,6 +421,7 @@ const applicationsTemplate = (completed = false) => `
     ${completed ? `<div class="locked-note"><span>▣</span> Tamamlanan belgeler öğrenci tarafından değiştirilemez; yönetim işlemleri bu panelden yürütülür.</div>` : ""}
     <div class="table-toolbar"><div class="filter-row"><select class="filter-select" data-application-filter="status" ${completed ? "disabled" : ""}><option value="">Tüm durumlar</option><option value="completed" ${completed ? "selected" : ""}>Tamamlandı</option><option value="approved">Onaylandı</option><option value="reviewing">İnceleniyor</option><option value="error">Eksik / hatalı</option><option value="uploaded">Yüklendi</option><option value="draft">Taslak</option></select><input class="filter-select" data-application-filter="department" placeholder="Bölüm"><input class="filter-select" data-application-filter="from" type="date" aria-label="Başlangıç tarihi"><input class="filter-select" data-application-filter="to" type="date" aria-label="Bitiş tarihi"></div><input class="table-search" data-application-filter="search" type="search" placeholder="Ad veya öğrenci no ara..."></div>
     ${applicationsTable(false, completed)}
+    <div class="pagination" id="applications-pagination"></div>
   </article>`;
 
 const datasetStatusView = {
@@ -449,15 +476,35 @@ const reportsAdminTemplate = () => `
   <div class="stats-row report-stats"><article class="stat-card"><div class="stat-top"><span class="stat-icon">▤</span></div><strong>—</strong><span>Toplam başvuru</span></article><article class="stat-card"><div class="stat-top"><span class="stat-icon">✓</span></div><strong>—</strong><span>Teslime hazır</span></article><article class="stat-card"><div class="stat-top"><span class="stat-icon">◎</span></div><strong>—</strong><span>Ortalama OCR güveni</span></article><article class="stat-card"><div class="stat-top"><span class="stat-icon">!</span></div><strong>—</strong><span>Toplam hata</span></article></div>
   <div class="dashboard-grid"><article class="panel-card chart-card"><div class="panel-card-head"><div><h3>Son yedi gün</h3><p>Günlük başvuru ve hazır kayıt sayısı</p></div></div><div class="chart-bars" id="report-daily-bars"></div></article><article class="panel-card"><div class="panel-card-head"><div><h3>Sık görülen doğrulama sorunları</h3><p>Gerçek kural sonuçları</p></div></div><div class="results-list" id="report-rule-list"><div class="result-row warn"><i>…</i><div><b>Rapor hazırlanıyor</b><span>Doğrulama sonuçları yükleniyor.</span></div></div></div></article></div>`;
 
+function academicYearOf(application) {
+  return String(application.manualData?.student?.academicYear || "").match(/20\d{2}\s*[-/]\s*20\d{2}/)?.[0]?.replace(/\s/g, "").replace("/", "-") || "—";
+}
+
+const ek17Group = application => `${application.manualData?.student?.department || "—"} · ${academicYearOf(application)}`;
+
 const ek17Template = () => {
   const completed = state.adminApplications.filter(item => item.status === "completed");
-  const selected = completed.find(item => item._id === state.ek17ApplicationId) || completed[0];
-  if (selected) state.ek17ApplicationId = selected._id;
-  const data = selected?.manualData || {};
+  const groups = [...new Set(completed.map(ek17Group))].sort((a, b) => a.localeCompare(b, "tr"));
+  if (!groups.includes(state.ek17.group)) { state.ek17.group = groups[0]; state.ek17.selected = completed.filter(item => ek17Group(item) === groups[0]).map(item => item._id); }
+  const visible = completed.filter(item => ek17Group(item) === state.ek17.group);
+  const selected = visible.filter(item => state.ek17.selected.includes(item._id));
+  const preparer = state.ek17.preparer || { name: state.session?.user?.name || "", phone: state.session?.user?.phone || "" };
   const dateText = value => value ? new Date(value).toLocaleDateString("tr-TR") : "—";
+  const rows = visible.map(item => {
+    const student = item.manualData?.student || {};
+    const company = item.manualData?.company || {};
+    const id = escapeHtml(item._id);
+    return `<tr><td><input type="checkbox" data-ek17-select="${id}" ${state.ek17.selected.includes(item._id) ? "checked" : ""} aria-label="${escapeHtml(student.name || "Öğrenci")} seç"></td><td><b>${escapeHtml(student.name || "—")}</b><br><span>${escapeHtml(student.studentNo || "—")}</span></td><td>${escapeHtml(student.identityNo || "—")}${String(student.identityNo || "").startsWith("99") ? `<br><span>${escapeHtml(student.nationality || "Yabancı")}</span>` : ""}</td><td>${dateText(student.birthDate)}</td><td>${escapeHtml(student.healthStatus ?? "—")}</td><td>${dateText(company.startDate)}<br>${dateText(company.endDate)}</td><td>${escapeHtml(company.internshipDays ?? "—")}</td><td><input class="form-control ek17-absent" type="number" min="0" max="366" step="1" data-ek17-absent="${id}" value="${escapeHtml(state.ek17.absentDays[item._id] ?? item.absentDays ?? 0)}" aria-label="Devam etmediği gün"></td><td>${company.abroad ? "E" : "H"}</td><td>${escapeHtml(company.name || "—")}</td></tr>`;
+  }).join("");
   return `
-  <div class="dashboard-page-head"><div><h2>Ek-17 oluştur</h2><p>Tamamlanan bir başvuruyu seçin; önizleme ve indirilen belge aynı kayıtla hazırlanır.</p></div><div class="page-head-actions"><button class="dash-secondary" data-nav="completed">Tamamlananları görüntüle</button><button class="dash-primary" data-generate-ek17 ${selected ? "" : "disabled"}>Belgeyi oluştur</button></div></div>
-  <article class="panel-card"><div class="form-group" style="margin-bottom:20px"><label for="ek17-application">Tamamlanan başvuru</label><select class="form-control" id="ek17-application"><option value="">${completed.length ? "Başvuru seçin" : "Tamamlanan başvuru bulunamadı"}</option>${completed.map(item => `<option value="${item._id}" ${item._id === selected?._id ? "selected" : ""}>${escapeHtml(item.manualData?.student?.name || item.student?.name || "İsimsiz öğrenci")} · ${escapeHtml(item.manualData?.student?.studentNo || item.student?.studentNo || "—")}</option>`).join("")}</select></div>${selected ? `<div class="ek17-preview"><div class="ek17-head"><small>KOCAELİ ÜNİVERSİTESİ · MÜHENDİSLİK FAKÜLTESİ</small><h3>STAJ DEĞERLENDİRME VE SONUÇ BELGESİ</h3><small>EK–17 · ${escapeHtml(data.student?.academicYear || "Öğretim Yılı")}</small></div><div class="ek17-grid"><div><span>Öğrenci adı soyadı</span><b>${escapeHtml(data.student?.name || "—")}</b></div><div><span>Öğrenci numarası</span><b>${escapeHtml(data.student?.studentNo || "—")}</b></div><div><span>Bölüm</span><b>${escapeHtml(data.student?.department || "—")}</b></div><div><span>Staj gün sayısı</span><b>${escapeHtml(data.company?.internshipDays || "—")} iş günü</b></div><div class="wide"><span>Staj yapılan kurum</span><b>${escapeHtml(data.company?.name || "—")}</b></div><div><span>Başlangıç tarihi</span><b>${dateText(data.company?.startDate)}</b></div><div><span>Bitiş tarihi</span><b>${dateText(data.company?.endDate)}</b></div></div><div class="ek17-signatures"><div>Öğrenci imzası</div><div>Staj danışmanı</div><div>Bölüm komisyonu</div></div></div>` : `<div class="locked-note"><span>i</span> Ek-17 üretmek için önce bir başvurunun doğrulamalarını tamamlayıp Tamamlandı durumuna getirin.</div>`}</article>`;
+  <div class="dashboard-page-head"><div><h2>Ek-17 oluştur</h2><p>Tamamlanan başvuruları seç; sistem bölümün resmî “Staj Başvuru Listesi” Excel şablonunu doldursun.</p></div><div class="page-head-actions"><button class="dash-secondary" data-nav="completed">Tamamlananları görüntüle</button><button class="dash-primary" data-generate-ek17 ${selected.length ? "" : "disabled"}>↓ Excel oluştur (${selected.length})</button></div></div>
+  <article class="panel-card">${completed.length ? `
+    <div class="ek17-settings">
+      <label>Bölüm ve öğretim yılı<select class="form-control" id="ek17-group">${groups.map(group => `<option ${group === state.ek17.group ? "selected" : ""}>${escapeHtml(group)}</option>`).join("")}</select></label>
+      <label>Düzenleyenin adı soyadı<input class="form-control" data-ek17-preparer="name" value="${escapeHtml(preparer.name)}"></label>
+      <label>Düzenleyenin telefonu<input class="form-control" data-ek17-preparer="phone" value="${escapeHtml(preparer.phone)}"></label>
+    </div>
+    <div class="data-table-wrap"><table class="data-table ek17-table"><thead><tr><th><input type="checkbox" data-ek17-all ${selected.length === visible.length ? "checked" : ""} aria-label="Tümünü seç"></th><th>Öğrenci</th><th>T.C. no / uyruk</th><th>Doğum</th><th>Sağlık</th><th>Staj tarihleri</th><th>Gün</th><th>Devam etmediği</th><th>Yurtdışı</th><th>İşletme</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="locked-note"><span>i</span> Ek-17 üretmek için önce bir başvuruyu Tamamlandı durumuna getirin.</div>`}</article>`;
 };
 
 function renderDashboardPage(page = "overview") {
@@ -521,9 +568,9 @@ async function hydrateDashboardPage(page) {
       const bars = document.querySelector(".chart-bars");
       if (bars) bars.innerHTML = reportBars(reports.data.daily);
       const donut = document.querySelector(".donut");
-      if (donut) donut.innerHTML = `<strong>${reports.data.total}</strong><small>kayıt</small>`;
+      if (donut) { donut.innerHTML = `<strong>${reports.data.total}</strong><small>kayıt</small>`; donut.style.background = donutBackground(reports.data.statusCounts, reports.data.total); }
       const legend = document.querySelector(".chart-legend");
-      if (legend) legend.innerHTML = Object.entries(reports.data.statusCounts).map(([status, count]) => `<span><i></i>${escapeHtml(status)} · ${count}</span>`).join("") || "Henüz kayıt yok.";
+      if (legend) legend.innerHTML = Object.entries(statusView).filter(([status]) => reports.data.statusCounts[status]).map(([status, [label, color]]) => `<span><i style="background:${color}"></i>${label} · ${reports.data.statusCounts[status]}</span>`).join("") || "Henüz kayıt yok.";
     }
     if (state.role === "admin" && ["applications", "completed"].includes(page)) {
       await loadAdminApplicationsFromFilters();
@@ -541,8 +588,7 @@ async function hydrateDashboardPage(page) {
       document.querySelector("#dataset-history").innerHTML = response.data.map(item => `<div class="activity-item"><i>✓</i><div><b>${item.rowCount} öğrenci kaydı</b><span>${new Date(item.importedAt).toLocaleString("tr-TR")} · ${escapeHtml(item._id)}</span></div><div class="row-actions"><button class="row-action-text neutral" data-dataset-records="${escapeHtml(item._id)}">Kayıtlar</button><button class="row-action-text" data-delete-dataset="${escapeHtml(item._id)}">Sil</button></div></div>`).join("") || `<div class="locked-note"><span>i</span> Henüz veri seti aktarılmadı.</div>`;
     }
     if (state.role === "admin" && page === "ek17") {
-      const response = await window.EvraqaApi.adminApplications("status=completed&limit=100");
-      state.adminApplications = response.data.items;
+      state.adminApplications = await loadAllCompleted();
       if (state.page === "ek17") document.querySelector("#dashboard-content").innerHTML = ek17Template();
     }
   } catch (error) {
@@ -550,19 +596,54 @@ async function hydrateDashboardPage(page) {
   }
 }
 
+async function loadAllCompleted() {
+  const items = [];
+  for (let page = 1, pages = 1; page <= pages; page += 1) {
+    const response = await window.EvraqaApi.adminApplications(`status=completed&limit=100&page=${page}`);
+    items.push(...response.data.items);
+    pages = response.data.pagination.pages;
+  }
+  return items;
+}
+
+const statusView = {
+  completed: ["Tamamlandı", "#2d7b5e"], approved: ["Onaylandı", "#7fb79e"], reviewing: ["İnceleniyor", "#dda374"],
+  uploaded: ["Yüklendi", "#8fa8b8"], error: ["Eksik / hatalı", "#b95a50"], draft: ["Taslak", "#d2ddd8"],
+};
+
+function donutBackground(counts, total) {
+  let angle = 0;
+  const parts = Object.entries(statusView).filter(([status]) => counts[status]).map(([status, [, color]]) => {
+    const start = angle;
+    angle += (counts[status] / total) * 100;
+    return `${color} ${start}% ${angle}%`;
+  });
+  return `radial-gradient(circle closest-side,#fff 63%,transparent 65% 100%),conic-gradient(${parts.join(",") || "#d2ddd8 0 100%"})`;
+}
+
 function reportBars(daily = []) {
   const maximum = Math.max(1, ...daily.map(item => item.total));
   return daily.map((item, index) => `<div class="bar-group" title="${item.total} başvuru · ${item.ready} hazır"><div class="bar ${index === daily.length - 1 ? "active" : ""}" style="height:${Math.max(6, Math.round((item.total / maximum) * 100))}%"></div><span>${new Date(`${item.date}T12:00:00`).toLocaleDateString("tr-TR", { weekday: "short" })}</span></div>`).join("") || `<div class="locked-note"><span>i</span> Son yedi günde başvuru bulunmuyor.</div>`;
 }
 
-async function loadAdminApplicationsFromFilters() {
+function applicationFilterParams() {
   const params = new URLSearchParams();
-  document.querySelectorAll("[data-application-filter]").forEach(input => { if (input.value) params.set(input.dataset.applicationFilter, input.value); });
+  document.querySelectorAll("[data-application-filter]").forEach(input => { if (input.value) params.set(input.dataset.applicationFilter, input.value.trim()); });
   if (state.page === "completed") params.set("status", "completed");
+  return params;
+}
+
+async function loadAdminApplicationsFromFilters(page = 1) {
+  const params = applicationFilterParams();
+  params.set("page", page);
   const response = await window.EvraqaApi.adminApplications(params.toString());
+  const { pagination } = response.data;
   state.adminApplications = response.data.items;
+  state.applicationPage = pagination.page;
   const table = document.querySelector(".data-table tbody");
   if (table) table.innerHTML = state.adminApplications.map(adminApplicationRow).join("") || `<tr><td colspan="5">Filtrelerle eşleşen kayıt bulunamadı.</td></tr>`;
+  const footer = document.querySelector("#applications-pagination");
+  if (footer) footer.innerHTML = `<span>${pagination.total} kayıt · sayfa ${pagination.page} / ${pagination.pages}</span><div><button class="dash-secondary" data-applications-page="${pagination.page - 1}" ${pagination.page <= 1 ? "disabled" : ""}>← Önceki</button><button class="dash-secondary" data-applications-page="${pagination.page + 1}" ${pagination.page >= pagination.pages ? "disabled" : ""}>Sonraki →</button></div>`;
 }
 
 function adminApplicationRow(application) {
@@ -624,6 +705,8 @@ async function logout() {
   window.EvraqaApi.setSession(null);
   state.session = null;
   state.application = null;
+  state.formInspection = null;
+  state.ek17 = { selected: [], absentDays: {}, preparer: null };
   appShell.hidden = true;
   marketingSite.hidden = false;
   document.body.style.overflow = "";
@@ -639,7 +722,7 @@ function openUpload() {
   }
   state.selectedFile = null;
   resetUploadModal();
-  document.querySelector("#upload-stage").value = state.application?.stage || "midterm";
+  document.querySelector("#upload-stage").value = "final";
   uploadModal.hidden = false;
   document.body.style.overflow = "hidden";
 }
@@ -673,13 +756,13 @@ function handleFile(file) {
   state.selectedFile = file;
   const selected = document.querySelector("#upload-selected");
   selected.hidden = false;
-  selected.innerHTML = `<strong>${file.name}</strong><span>${formatFileSize(file.size)} · Yüklemeye hazır</span>`;
+  selected.innerHTML = `<strong>${escapeHtml(file.name)}</strong><span>${formatFileSize(file.size)} · Yüklemeye hazır</span>`;
   document.querySelector("#upload-confirm").disabled = false;
 }
 
 async function analyzeSelectedFile() {
   if (!state.selectedFile) return;
-  const stage = document.querySelector("#upload-stage")?.value || "midterm";
+  const stage = document.querySelector("#upload-stage")?.value || "final";
   const modal = uploadModal.querySelector(".upload-action-modal");
   modal.innerHTML = `<div class="analysis-progress"><div class="progress-spinner"></div><span class="modal-kicker">BELGE ANALİZİ</span><h2>Kontroller çalıştırılıyor...</h2><p>${escapeHtml(state.selectedFile.name)} okunuyor; alanlar ve kurallar karşılaştırılıyor.</p><div class="progress-bar-wide"><span></span></div><p style="margin-top:12px">${stage === "final" ? "OCR · kimlik · tarih · imza / kaşe kontrolleri" : "Dosya biçimi · alan okuma · manuel bilgi karşılaştırması"}</p></div>`;
   try {
@@ -688,8 +771,8 @@ async function analyzeSelectedFile() {
     closeUpload();
     resetUploadModal();
     renderDashboardPage("report");
-    const successMessage = stage === "final" ? "Analiz tamamlandı: belge teslime hazır." : "Dosya kontrolleri başarıyla tamamlandı.";
-    showToast(state.application.readiness ? successMessage : "Analiz tamamlandı: düzeltilmesi gereken alanlar var.", state.application.readiness ? "✓" : "!");
+    if (stage !== "final") showToast("Dosya kontrolleri başarıyla tamamlandı.");
+    else showToast(state.application.readiness ? "Analiz tamamlandı: belge teslime hazır." : "Analiz tamamlandı: düzeltilmesi gereken alanlar var.", state.application.readiness ? "✓" : "!");
   } catch (error) {
     resetUploadModal();
     showToast(error.message, "!");
@@ -743,18 +826,48 @@ async function saveSchedule() {
   } catch (error) { showToast(error.message, "!"); }
 }
 
-async function saveFormUrl(url, statusElement) {
-  if (!state.application) return showToast("Önce Ek-16 bilgi formunu kaydet.", "!");
+function isGoogleFormUrl(value) {
   try {
-    const entryMap = {};
-    document.querySelectorAll("[data-entry-path]").forEach(input => { if (input.value.trim()) entryMap[input.dataset.entryPath] = input.value.trim(); });
-    if (!Object.keys(entryMap).length) throw new Error("En az bir Google Form entry kimliği eşleştirilmelidir.");
-    const response = await window.EvraqaApi.saveGoogleForm(state.application._id, { url, entryMap });
-    state.application.googleForm = { url, entryMap };
-    const detected = response.data.inspection?.entryIds?.length || 0;
-    statusElement.innerHTML = `<span>✓</span> Form erişilebilir; ${detected} alan kimliği algılandı ve eşleme kaydedildi.`;
-    showToast("Google Form bağlantısı kaydedildi.");
-  } catch (error) { statusElement.innerHTML = `<span>!</span> ${escapeHtml(error.message)}`; }
+    const url = new URL(value.trim());
+    if (url.protocol !== "https:") return false;
+    return (url.hostname === "forms.gle" && url.pathname.length > 1) || (url.hostname === "docs.google.com" && url.pathname.startsWith("/forms/"));
+  } catch { return false; }
+}
+
+async function inspectFormUrl(button) {
+  if (!state.application) return showAlert("Önce bilgi formunu kaydet", "Google Form bağlantısı başvuruya eklenir. Ek-16 bilgi formunu kaydettikten sonra tekrar dene.");
+  const url = document.querySelector("#form-url").value;
+  if (!isGoogleFormUrl(url)) return showAlert("Geçersiz Google Form bağlantısı", "Bağlantı https://docs.google.com/forms/… veya https://forms.gle/… biçiminde olmalıdır.");
+  button.disabled = true;
+  button.textContent = "Sorular okunuyor…";
+  try {
+    const response = await window.EvraqaApi.inspectGoogleForm(state.application._id, url);
+    state.formInspection = response.data;
+  } catch (error) {
+    state.formInspection = null;
+    showAlert("Google Form açılamadı", error.message);
+  }
+  if (state.page === "form") {
+    document.querySelector("#form-mapping").innerHTML = formMappingTemplate();
+    button.disabled = false;
+    button.textContent = "Soruları getir";
+  }
+}
+
+async function saveFormMapping(button) {
+  const mapping = [...document.querySelectorAll("[data-mapping-entry]")].filter(select => select.value)
+    .map(select => ({ entryId: select.dataset.mappingEntry, path: select.value, title: select.dataset.mappingTitle }));
+  button.disabled = true;
+  try {
+    const response = await window.EvraqaApi.saveGoogleForm(state.application._id, { url: state.formInspection.url, mapping });
+    state.application.googleForm = response.data;
+    state.formInspection = null;
+    showToast("Google Form eşleştirmesi kaydedildi.");
+    renderDashboardPage("form");
+  } catch (error) {
+    button.disabled = false;
+    showAlert("Eşleştirme kaydedilemedi", error.message);
+  }
 }
 
 async function uploadDatasetFiles(fileList) {
@@ -783,9 +896,9 @@ async function uploadDatasetFiles(fileList) {
 async function completeAdminApplication(id) {
   try {
     await window.EvraqaApi.completeApplication(id);
-    showToast("Başvuru tamamlandı ve öğrenciye kilitlendi.");
+    showToast("Başvuru tamamlandı, Google Form dolduruldu ve kayıt öğrenciye kilitlendi.");
     renderDashboardPage("applications");
-  } catch (error) { showToast(error.message, "!"); }
+  } catch (error) { showAlert("Başvuru tamamlanamadı", error.message); }
 }
 
 async function openAdminApplication(id) {
@@ -805,25 +918,44 @@ async function deleteAdminApplication(id) {
   } catch (error) { showToast(error.message, "!"); }
 }
 
-async function downloadEk17(id) {
+async function approveAdminApplication(id) {
+  const note = await askInput({
+    title: "Belgeyi inceleyip onayla",
+    message: "OCR’ın okuyamadığı el yazısı veya imza/kaşe alanlarını belgeden kontrol ettiysen onaylayabilirsin. Notun başvuru kaydında ve denetim günlüğünde saklanır.",
+    label: "İnceleme notu", placeholder: "Örn. El yazısı alanlar belgeden kontrol edildi, kaşe mevcut.", confirmText: "Onayla", minLength: 5,
+  });
+  if (!note) return;
   try {
-    const blob = await window.EvraqaApi.request(`/admin/applications/${id}/ek17`);
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `EK-17-${id}.docx`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    showToast("Ek-17 belgesi oluşturuldu.");
+    const response = await window.EvraqaApi.approveApplication(id, note);
+    state.application = response.data;
+    showToast("Belge yönetici incelemesiyle onaylandı.");
+    renderDashboardPage("report");
+  } catch (error) { showAlert("Onay kaydedilemedi", error.message); }
+}
+
+async function downloadApplicationReport(id) {
+  try {
+    saveBlob(await window.EvraqaApi.applicationReport(id), `Kontrol-Raporu-${id}.docx`);
+    showToast("Kontrol raporu indirildi.");
   } catch (error) { showToast(error.message, "!"); }
 }
 
-async function generateFirstEk17() {
+async function downloadEk17(id) {
   try {
-    const id = state.ek17ApplicationId || document.querySelector("#ek17-application")?.value;
-    if (!id) throw new Error("Ek-17 oluşturmak için tamamlanan bir başvuru seçin.");
-    await downloadEk17(id);
-  } catch (error) { showToast(error.message, "!"); }
+    saveBlob(await window.EvraqaApi.request(`/admin/applications/${id}/ek17`), `EK-17-${id}.xlsx`);
+    showToast("Ek-17 Excel listesi oluşturuldu.");
+  } catch (error) { showAlert("Ek-17 oluşturulamadı", error.message); }
+}
+
+async function generateEk17List() {
+  const applicationIds = [...document.querySelectorAll("[data-ek17-select]:checked")].map(input => input.dataset.ek17Select);
+  const absentDays = Object.fromEntries([...document.querySelectorAll("[data-ek17-absent]")].filter(input => applicationIds.includes(input.dataset.ek17Absent)).map(input => [input.dataset.ek17Absent, input.value]));
+  const preparer = Object.fromEntries([...document.querySelectorAll("[data-ek17-preparer]")].map(input => [input.dataset.ek17Preparer, input.value]));
+  try {
+    const blob = await window.EvraqaApi.generateEk17({ applicationIds, absentDays, preparer });
+    saveBlob(blob, `EK-17 ${state.ek17.group.replace(/[·/\\]/g, "-")}.xlsx`);
+    showToast(`Ek-17 listesi ${applicationIds.length} öğrenciyle oluşturuldu.`);
+  } catch (error) { showAlert("Ek-17 oluşturulamadı", error.message); }
 }
 
 let documentPreviewUrl = null;
@@ -924,15 +1056,49 @@ function viewDatasetFile(id) {
 function showToast(message, icon = "✓") {
   const toast = document.createElement("div");
   toast.className = "toast";
-  toast.innerHTML = `<i>${icon}</i><span>${message}</span>`;
+  toast.innerHTML = `<i>${icon}</i><span>${escapeHtml(message)}</span>`;
   document.querySelector("#toast-region").appendChild(toast);
   setTimeout(() => toast.classList.add("hide"), 2800);
   setTimeout(() => toast.remove(), 3150);
 }
 
+/** Kapatılana kadar ekranda kalan pop-up. Alan istenirse girilen metni, aksi hâlde true döndürür. */
+function openDialog({ title, message, confirmText = "Tamam", cancelText = "", label = "", placeholder = "", value = "", minLength = 0, kicker = "UYARI" }) {
+  document.querySelector("#app-dialog")?.remove();
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.id = "app-dialog";
+  backdrop.innerHTML = `<form class="action-modal app-dialog" role="alertdialog" aria-modal="true" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-text"><div class="modal-icon">!</div><span class="modal-kicker">${escapeHtml(kicker)}</span><h2 id="app-dialog-title">${escapeHtml(title)}</h2><p id="app-dialog-text">${escapeHtml(message)}</p>${label ? `<label>${escapeHtml(label)}<input class="form-control" name="value" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" minlength="${minLength}" required></label>` : ""}<div class="app-dialog-actions">${cancelText ? `<button type="button" class="dash-secondary" data-dialog-cancel>${escapeHtml(cancelText)}</button>` : ""}<button type="submit" class="dash-primary">${escapeHtml(confirmText)}</button></div></form>`;
+  const previousFocus = document.activeElement;
+  document.body.appendChild(backdrop);
+  return new Promise(resolve => {
+    const close = result => { backdrop.remove(); previousFocus?.focus?.(); resolve(result); };
+    backdrop.querySelector("form").addEventListener("submit", event => { event.preventDefault(); event.stopPropagation(); close(label ? event.target.elements.value.value.trim() : true); });
+    backdrop.querySelector("[data-dialog-cancel]")?.addEventListener("click", () => close(null));
+    backdrop.addEventListener("keydown", event => { if (event.key === "Escape") close(null); });
+    (backdrop.querySelector("input") || backdrop.querySelector("button[type='submit']")).focus();
+  });
+}
+
+const showAlert = (title, message) => openDialog({ title, message });
+const askInput = options => openDialog({ cancelText: "Vazgeç", kicker: "BİLGİ GEREKLİ", ...options });
+
+/** Mühendis sayısı 5'in altındaysa mezun olunan bölümü soran uyarı kutusu. */
+async function askEngineerDepartment() {
+  const count = Number(document.querySelector("[name='company.engineerCount']")?.value);
+  const input = document.querySelector("[name='company.engineerDepartment']");
+  if (!input || !(count >= 1 && count < 5) || input.value.trim() || document.querySelector("#app-dialog")) return;
+  const department = await askInput({
+    title: "Mühendis hangi bölümden mezun?",
+    message: `Firmada ${count} mühendis çalışıyor. Mühendis sayısı 5’in altındaysa mezun olunan bölüm belirtilmelidir.`,
+    label: "Mezun olunan bölüm", placeholder: "Örn. Bilgisayar Mühendisliği", confirmText: "Kaydet",
+  });
+  if (department) input.value = department;
+}
+
 async function exportApplicationsCsv() {
   try {
-    const blob = await window.EvraqaApi.exportApplications();
+    const blob = await window.EvraqaApi.exportApplications(["applications", "completed"].includes(state.page) ? applicationFilterParams().toString() : "");
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -986,16 +1152,17 @@ document.addEventListener("click", event => {
   }
 
   if (event.target.closest("[data-save-schedule]")) saveSchedule();
-  if (event.target.closest("[data-validate-url]")) {
-    const input = document.querySelector("#form-url");
-    const status = document.querySelector("#url-status");
-    const valid = /^https:\/\/(docs\.)?google\.com\/forms\//i.test(input.value);
-    status.innerHTML = valid ? "<span>✓</span> Bağlantı biçimi geçerli; kaydediliyor..." : "<span>!</span> Geçerli bir Google Forms bağlantısı gir.";
-    status.style.background = valid ? "#e1f0e8" : "#f8ead8";
-    status.style.color = valid ? "#267155" : "#96611f";
-    if (valid) saveFormUrl(input.value, status);
-  }
-  if (event.target.closest("[data-generate-ek17]")) generateFirstEk17();
+  const inspectButton = event.target.closest("[data-inspect-form]");
+  if (inspectButton) inspectFormUrl(inspectButton);
+  const mappingButton = event.target.closest("[data-save-mapping]");
+  if (mappingButton) saveFormMapping(mappingButton);
+  const pageButton = event.target.closest("[data-applications-page]");
+  if (pageButton) loadAdminApplicationsFromFilters(Number(pageButton.dataset.applicationsPage)).catch(error => showToast(error.message, "!"));
+  const approveButton = event.target.closest("[data-approve-application]");
+  if (approveButton) approveAdminApplication(approveButton.dataset.approveApplication);
+  const reportButton = event.target.closest("[data-download-report]");
+  if (reportButton) downloadApplicationReport(reportButton.dataset.downloadReport);
+  if (event.target.closest("[data-generate-ek17]")) generateEk17List();
   if (event.target.closest("[data-export-applications]")) exportApplicationsCsv();
   if (event.target.closest("[data-dataset-upload]")) document.querySelector("#dataset-input")?.click();
   const completeButton = event.target.closest("[data-complete]");
@@ -1024,11 +1191,28 @@ document.addEventListener("change", event => {
   if (event.target.matches("#file-input")) handleFile(event.target.files[0]);
   if (event.target.matches("#dataset-input") && event.target.files.length) uploadDatasetFiles(event.target.files);
   if (event.target.matches("[data-application-filter]")) loadAdminApplicationsFromFilters().catch(error => showToast(error.message, "!"));
-  if (event.target.matches("#ek17-application")) {
-    state.ek17ApplicationId = event.target.value;
-    document.querySelector("#dashboard-content").innerHTML = ek17Template();
-  }
+  if (event.target.matches("[name='company.engineerCount']")) askEngineerDepartment();
+  if (event.target.matches("[data-mapping-entry]")) event.target.closest(".mapping-row").classList.toggle("missing", !event.target.value && event.target.closest(".mapping-row").querySelector("em") !== null);
+  updateEk17State(event.target);
 });
+
+function updateEk17State(target) {
+  const { ek17 } = state;
+  if (target.matches("[data-ek17-absent]")) { ek17.absentDays[target.dataset.ek17Absent] = target.value; return; }
+  if (target.matches("[data-ek17-preparer]")) {
+    ek17.preparer = Object.fromEntries([...document.querySelectorAll("[data-ek17-preparer]")].map(input => [input.dataset.ek17Preparer, input.value]));
+    return;
+  }
+  if (target.matches("[data-ek17-select]")) {
+    ek17.selected = target.checked ? [...ek17.selected, target.dataset.ek17Select] : ek17.selected.filter(id => id !== target.dataset.ek17Select);
+  } else if (target.matches("[data-ek17-all]")) {
+    ek17.selected = target.checked ? [...document.querySelectorAll("[data-ek17-select]")].map(input => input.dataset.ek17Select) : [];
+  } else if (target.matches("#ek17-group")) {
+    ek17.group = target.value;
+    ek17.selected = state.adminApplications.filter(item => ek17Group(item) === ek17.group).map(item => item._id);
+  } else return;
+  document.querySelector("#dashboard-content").innerHTML = ek17Template();
+}
 
 let applicationSearchTimer;
 document.addEventListener("input", event => {
@@ -1242,6 +1426,8 @@ restoreSession();
 window.addEventListener("evraqa:unauthorized", event => {
   state.session = null;
   state.application = null;
+  state.formInspection = null;
+  state.ek17 = { selected: [], absentDays: {}, preparer: null };
   appShell.hidden = true;
   marketingSite.hidden = false;
   openLogin("student");

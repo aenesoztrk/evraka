@@ -1,72 +1,74 @@
 import pdfParse from "pdf-parse";
 import { pdf } from "pdf-to-img";
-import sharp from "sharp";
 import { BaseDocumentReader } from "./BaseDocumentReader.js";
 import { parsePlainText } from "./fieldParser.js";
-import { analyzeApprovalRegions, mergeApprovalMeta } from "./ImageOcrReader.js";
+import { createScanState, isReliableScan, scanFormPage, textLayerSource } from "./formScanner.js";
+import { analyzeApprovalRegions, mergeApprovalMeta, readScannedPages } from "./ImageOcrReader.js";
 import { createOcrWorker } from "../../utils/ocr.js";
-import { locateApprovalLayouts } from "./approvalLayout.js";
+import { layoutFromTextItems, readPdfTextPages } from "./approvalLayout.js";
+import { preparePage } from "./pageImage.js";
+
+const maximumPages = 5;
+
+async function renderPages(buffer) {
+  const document = await pdf(`data:application/pdf;base64,${buffer.toString("base64")}`, { scale: 2.8 });
+  const images = [];
+  try {
+    for await (const image of document) {
+      images.push(image);
+      if (images.length >= maximumPages) break;
+    }
+  } finally {
+    await document.destroy();
+  }
+  return images;
+}
+
+function mergeFields(target, source) {
+  const output = { ...target };
+  for (const [key, value] of Object.entries(source)) output[key] = value && typeof value === "object" ? mergeFields(output[key] || {}, value) : value;
+  return output;
+}
 
 export class PdfReader extends BaseDocumentReader {
   async read(file, { allowOcr = true, analyzeApprovals = true } = {}) {
     const parsed = await pdfParse(file.buffer);
-    const needsOcr = parsed.text.trim().length < 80;
-    if (needsOcr && !allowOcr) {
-      return {
-        data: {},
-        text: parsed.text,
-        meta: { method: "pdf-ocr-deferred", pages: parsed.numpages, processedPages: 0, requiresOcr: true, approvalAnalysisAvailable: false },
-      };
+    const base = { pages: parsed.numpages, info: parsed.info };
+    if (parsed.text.trim().length >= 80) return this.#readTextLayer(file.buffer, parsed.text, base, analyzeApprovals);
+    if (!allowOcr) {
+      return { data: {}, text: parsed.text, meta: { ...base, method: "pdf-ocr-deferred", processedPages: 0, requiresOcr: true, approvalAnalysisAvailable: false } };
     }
+    const { data, text, meta } = await readScannedPages(await renderPages(file.buffer));
+    return { data, text, meta: { ...base, method: "pdf-tesseract-ocr", ...meta } };
+  }
 
-    if (!needsOcr && !analyzeApprovals) return {
-      data: parsePlainText(parsed.text),
-      text: parsed.text,
-      meta: { method: "pdf-text", pages: parsed.numpages, processedPages: parsed.numpages, info: parsed.info, approvalAnalysisAvailable: false },
-    };
-
-    const layouts = !needsOcr && analyzeApprovals ? await locateApprovalLayouts(file.buffer).catch(() => []) : [];
-    const document = await pdf(`data:application/pdf;base64,${file.buffer.toString("base64")}`, { scale: 2 });
-    const worker = needsOcr ? await createOcrWorker() : null;
-    const texts = [];
-    const confidences = [];
-    const approvalItems = [];
-    let processedPages = 0;
+  /** Metni PDF'in kendisinden alır; hangi değerin hangi alana ait olduğunu tablo hücrelerinden belirler. */
+  async #readTextLayer(buffer, text, base, analyzeApprovals) {
+    const textPages = await readPdfTextPages(buffer, maximumPages);
+    const images = await renderPages(buffer);
+    const state = createScanState();
+    const fallbackApprovals = [];
+    let worker = null;
+    const getWorker = async () => { worker ||= await createOcrWorker(); return worker; };
     try {
-      if (worker) await worker.setParameters({ tessedit_pageseg_mode: "11", preserve_interword_spaces: "1" });
-      for await (const image of document) {
-        if (processedPages >= 5) break;
-        processedPages += 1;
-        let analysisImage = image;
-        if (worker) {
-          const source = sharp(image).flatten({ background: "#ffffff" });
-          const metadata = await source.metadata();
-          const preparedSource = metadata.width < 1600 ? source.resize({ width: 1600, withoutEnlargement: false }) : source;
-          analysisImage = await preparedSource.greyscale().normalize().sharpen().toBuffer();
-          const result = await worker.recognize(analysisImage);
-          texts.push(result.data.text);
-          confidences.push(result.data.confidence);
+      for (const [index, image] of images.entries()) {
+        const textPage = textPages[index];
+        const page = await preparePage(image, { deskew: false });
+        const located = state.approvals.length;
+        if (textPage) await scanFormPage(textLayerSource(page, textPage, getWorker), page, state);
+        if (analyzeApprovals && state.approvals.length === located) {
+          fallbackApprovals.push(await analyzeApprovalRegions(image, { continuationPage: index > 0, layout: textPage ? layoutFromTextItems(textPage.items, textPage.viewport) : null }));
         }
-        if (analyzeApprovals) approvalItems.push(await analyzeApprovalRegions(analysisImage, { continuationPage: processedPages > 1, layout: layouts[processedPages - 1] }));
       }
     } finally {
       if (worker) await worker.terminate();
-      await document.destroy();
     }
-
-    const text = needsOcr ? texts.join("\n") : parsed.text;
-    const approvalMeta = mergeApprovalMeta(approvalItems);
+    const plain = parsePlainText(text);
+    const approvals = analyzeApprovals ? mergeApprovalMeta([...state.approvals, ...fallbackApprovals]) : { approvalAnalysisAvailable: false };
     return {
-      data: parsePlainText(text),
+      data: isReliableScan(state) ? mergeFields(plain, state.data) : plain,
       text,
-      meta: {
-        method: needsOcr ? "pdf-tesseract-ocr" : "pdf-text-visual-approval",
-        pages: parsed.numpages,
-        processedPages,
-        confidence: confidences.length ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length : undefined,
-        info: parsed.info,
-        ...approvalMeta,
-      },
+      meta: { ...base, method: analyzeApprovals ? "pdf-text-visual-approval" : "pdf-text", processedPages: images.length, ...approvals },
     };
   }
 }

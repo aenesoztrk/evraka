@@ -21,7 +21,8 @@ Kök adres `/api` olup korunan endpointlerde `Authorization: Bearer TOKEN` başl
 | PATCH | `/applications/:id/manual` | Manuel alanları günceller |
 | POST | `/applications/:id/document` | Multipart `document` dosyasını okur ve karşılaştırır |
 | PATCH | `/applications/:id/schedule` | Tarih ve haftalık günleri hesaplar |
-| PUT | `/applications/:id/google-form` | Form URL ve entry eşlemesini kaydeder |
+| POST | `/applications/:id/google-form/inspect` | Formun sorularını okur ve Ek-16 alanlarını önerir |
+| PUT | `/applications/:id/google-form` | Form URL ve soru eşlemesini kaydeder |
 | GET | `/applications/:id/document` | Orijinal belgeyi indirir; `?inline=1` ile PDF/görsel tarayıcıda önizlenir. Sahibi olan öğrenci ve admin erişebilir, admin erişimi denetim günlüğüne yazılır |
 
 Belge yüklerken `stage=midterm` vize kapsamını, `stage=final` tüm doğrulamaları çalıştırır.
@@ -32,8 +33,8 @@ Belge yüklerken `stage=midterm` vize kapsamını, `stage=final` tüm doğrulama
 |---|---|---|
 | GET | `/admin/stats` | Panel sayaçları |
 | GET | `/admin/reports` | Gerçek doğrulama ve OCR rapor istatistikleri |
-| GET | `/admin/applications` | Filtreli liste |
-| GET | `/admin/applications/export.csv` | Başvuru listesini CSV olarak indirir |
+| GET | `/admin/applications` | Filtreli ve sayfalı liste (`page`, `limit`) |
+| GET | `/admin/applications/export.csv` | Başvuru listesini aynı filtrelerle CSV olarak indirir |
 | POST | `/admin/dataset` | Test veri seti: `dataset` alanında 1–20 dosya (XLSX, CSV veya EK-16 PDF). Yanıtta her dosya için `files[]` analiz raporu döner |
 | GET | `/admin/datasets` | Veri seti aktarım geçmişi |
 | GET | `/admin/datasets/:batch/records` | Bir aktarımdaki öğrenci kayıtları ve kaynak dosya bilgisi (dosya içeriği hariç) |
@@ -42,19 +43,36 @@ Belge yüklerken `stage=midterm` vize kapsamını, `stage=final` tüm doğrulama
 | PATCH | `/admin/applications/:id` | Başvuruyu günceller |
 | DELETE | `/admin/applications/:id` | Başvuruyu siler |
 | POST | `/admin/applications/:id/complete` | Tamamlar ve Google Form gönderimini dener |
-| GET | `/admin/applications/:id/ek17` | Ek-17 DOCX üretir |
+| POST | `/admin/applications/:id/approve` | OCR'ın okuyamadığı belgeyi gerekçe notuyla onaylar (`note` zorunlu) |
+| GET | `/admin/applications/:id/report` | Başvurunun kontrol raporunu DOCX olarak indirir |
+| POST | `/admin/ek17/preview` | Seçilen başvuruların Ek-17 satırlarını döndürür |
+| POST | `/admin/ek17` | Seçilen tamamlanmış başvurulardan Ek-17 Excel listesi üretir |
+| GET | `/admin/applications/:id/ek17` | Tek başvuruluk Ek-17 Excel listesi üretir |
 
-Başvuru listesi `status`, `department`, `search`, `from` ve `to` sorgu parametrelerini destekler. Google Form URL’si kaydedilirken bağlantıya erişim kontrolü yapılır ve sayfada algılanan `entry.*` kimlikleri döndürülür. Form gönderimi başarısız olursa başvuru `completed` durumuna geçirilmez.
+Başvuru listesi `status`, `department`, `search`, `from` ve `to` sorgu parametrelerini destekler; arama Türkçe karakter ve büyük/küçük harf farkını gözetmez. Başvuru `completed` durumuna yalnızca `/complete` ile geçer ve Google Form gönderimi başarısız olursa geçirilmez.
 
 ## Google Form eşlemesi
 
 ```json
 {
   "url": "https://docs.google.com/forms/d/e/FORM_ID/viewform",
-  "entryMap": {
-    "student.name": "entry.123456789",
-    "student.studentNo": "entry.987654321",
-    "company.name": "entry.456789123"
-  }
+  "mapping": [
+    { "entryId": "entry.123456789", "path": "student.name", "title": "Ad Soyad" },
+    { "entryId": "entry.987654321", "path": "company.startDate", "title": "Staj Başlangıç Tarihi" }
+  ]
 }
 ```
+
+Formda oturum açma zorunluluğu ve “1 yanıtla sınırla” ayarı kapalı olmalıdır; dosya yükleme sorusu otomatik doldurulamaz.
+
+## Ek-17 üretimi
+
+```json
+{
+  "applicationIds": ["..."],
+  "absentDays": { "BAŞVURU_ID": 0 },
+  "preparer": { "name": "Düzenleyen", "phone": "0262 ..." }
+}
+```
+
+Listedeki tüm öğrenciler aynı bölüm ve öğretim yılından olmalıdır.

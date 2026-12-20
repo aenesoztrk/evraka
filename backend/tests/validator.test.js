@@ -51,34 +51,48 @@ test("eksik ilçe ve il içeren adresi reddeder", () => {
 
 test("aynı takvim günündeki saat farkı 30 günlük teslim kuralını bozmaz", () => {
   const result = new AcademicDateRule().validate({
-    data: { student: { academicYear: "2026-2027" }, company: { startDate: "2027-06-21", endDate: "2027-07-16" } },
+    data: { student: { academicYear: "2026-2027 Bahar" }, company: { startDate: "2027-06-21", endDate: "2027-07-16" } },
     application: { createdAt: new Date("2027-05-22T23:30:00+03:00") },
   });
   assert.equal(result.status, "success");
   assert.equal(result.details.leadDays, 30);
 });
 
-test("işveren imza ve kaşesini görsel analiz veya manuel bilgiyle kabul eder", () => {
-  const result = new EmployerApprovalRule().validate({
-    data: { employer: {}, approvals: {} },
-    extractionMeta: { approvalAnalysisAvailable: true, employerSignatureSignal: true, employerStampSignal: true },
+test("yarıyılı eksik veya öğretim yılı dışındaki stajı reddeder", () => {
+  const validate = (academicYear, startDate, endDate) => new AcademicDateRule().validate({
+    data: { student: { academicYear }, company: { startDate, endDate } }, application: { createdAt: new Date("2026-01-05T12:00:00+03:00") },
   });
-  assert.equal(result.status, "success");
+  assert.match(validate("2026-2027", "2027-06-21", "2027-07-16").message, /Yarıyıl bilgisi eksik/);
+  assert.match(validate("2026-2027 Güz", "2026-07-06", "2026-07-31").message, /öğretim yılıyla uyumlu değildir/);
+  assert.equal(validate("2026-2027 Güz", "2027-07-05", "2027-08-02").status, "success");
 });
 
-test("öğrenci onayında görsel şüpheyi manuel inceleme uyarısı yapar", () => {
-  const result = new EmployerApprovalRule().validate({
-    data: { employer: { signaturePresent: true, stampPresent: true }, approvals: {} },
-    extractionMeta: { approvalAnalysisAvailable: true, studentApprovalSignal: true },
-  });
+const located = { approvalAnalysisAvailable: true, approvalLayout: "table-cells", employerSignatureSignal: true, employerStampSignal: true };
+const approvals = (extractionMeta, data = {}) => new EmployerApprovalRule().validate({ data: { employer: {}, approvals: {}, ...data }, extractionMeta });
+
+test("belgede algılanan işveren imzası ve kaşesini kabul eder", () => {
+  assert.equal(approvals(located).status, "success");
+});
+
+test("öğrencinin beyanı belgedeki eksik kaşenin yerine geçmez", () => {
+  const result = approvals({ ...located, employerStampSignal: false }, { employer: { signaturePresent: true, stampPresent: true } });
+  assert.equal(result.status, "error");
+  assert.match(result.message, /kaşesi belgede algılanamadı/);
+});
+
+test("dolu öğrenci veya danışman onayını hata sayar", () => {
+  assert.match(approvals({ ...located, studentApprovalSignal: true }).message, /Öğrenci onay kısmı boş olmalıdır/);
+  assert.match(approvals({ ...located, advisorApprovalSignal: true }).message, /danışmanı onay kısmı boş olmalıdır/);
+  assert.equal(approvals(located, { approvals: { studentSigned: true } }).status, "error");
+});
+
+test("kutuların yeri bulunamadığında hata yerine yönetici incelemesi ister", () => {
+  const result = approvals({ ...located, approvalLayout: "fixed-regions", studentApprovalSignal: true });
   assert.equal(result.status, "warning");
   assert.equal(result.details.requiresManualReview, true);
 });
 
-test("manuel olarak dolu işaretlenen öğrenci onayını reddeder", () => {
-  const result = new EmployerApprovalRule().validate({
-    data: { employer: { signaturePresent: true, stampPresent: true }, approvals: { studentSigned: true } },
-    extractionMeta: { approvalAnalysisAvailable: true },
-  });
-  assert.equal(result.status, "error");
+test("görsel analiz yapılamayan dosyada beyan yalnızca uyarıyla kabul edilir", () => {
+  assert.equal(approvals({ approvalAnalysisAvailable: false }, { employer: { signaturePresent: true, stampPresent: true } }).status, "warning");
+  assert.equal(approvals({ approvalAnalysisAvailable: false }).status, "error");
 });

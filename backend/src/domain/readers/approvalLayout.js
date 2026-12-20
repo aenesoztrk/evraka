@@ -66,19 +66,19 @@ export function stampTextDetected(lines = []) {
   return lines.some((line) => stampTextPattern.test(normalizeText(line)));
 }
 
-/** PDF'in ilk sayfalarındaki onay kutusu konumlarını döndürür (sayfa başına bir öğe, bulunamazsa null). */
-export async function locateApprovalLayouts(buffer, maxPages = 5) {
+/** PDF'in ilk sayfalarındaki metin öğelerini konumlarıyla döndürür. */
+export async function readPdfTextPages(buffer, maxPages = 5) {
   const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer), verbosity: 0, isEvalSupported: false });
   const document = await loadingTask.promise;
   try {
-    const layouts = [];
+    const pages = [];
     for (let pageNumber = 1; pageNumber <= Math.min(document.numPages, maxPages); pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       const viewport = page.getViewport({ scale: 1 });
       const content = await page.getTextContent();
-      layouts.push(layoutFromTextItems(content.items, viewport));
+      pages.push({ items: content.items, viewport: { width: viewport.width, height: viewport.height } });
     }
-    return layouts;
+    return pages;
   } finally {
     await loadingTask.destroy();
   }

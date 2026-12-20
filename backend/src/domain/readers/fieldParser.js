@@ -1,4 +1,5 @@
 import { normalizeText, setPath } from "../../utils/normalization.js";
+import { levenshtein } from "../../utils/similarity.js";
 
 const sectionSpecs = {
   student: [
@@ -24,7 +25,7 @@ const sectionSpecs = {
     { path: "company.internshipDays", aliases: ["staj gun sayisi"], lines: 1, type: "number" },
     { path: "company.email", aliases: ["e-posta adresi", "e posta adresi"], lines: 1, type: "email" },
     { path: "company.weekendWork", aliases: ["hafta sonu calisiliyor mu"], lines: 1, type: "boolean" },
-    { path: "company.website", aliases: ["web adresi"], lines: 1 },
+    { path: "company.website", aliases: ["web adresi"], lines: 1, type: "website" },
     { path: "company.employeeCount", aliases: ["calisan sayisi"], lines: 1, type: "number" },
     { path: "company.engineerCount", aliases: ["muhendis sayisi"], lines: 1, type: "number" },
     { path: "company.paid", aliases: ["ucret aliyor mu"], lines: 1, type: "boolean" },
@@ -43,20 +44,6 @@ const extraBoundaries = ["imza / kase", "imza kase", "ogrencinin onayi", "staj d
 
 function cleanValue(value) {
   return String(value ?? "").replace(/\s+/g, " ").replace(/^\|+|\|+$/g, "").trim();
-}
-
-function levenshtein(first, second) {
-  const previous = Array.from({ length: second.length + 1 }, (_value, index) => index);
-  for (let row = 1; row <= first.length; row += 1) {
-    let diagonal = previous[0];
-    previous[0] = row;
-    for (let column = 1; column <= second.length; column += 1) {
-      const above = previous[column];
-      previous[column] = Math.min(previous[column] + 1, previous[column - 1] + 1, diagonal + (first[row - 1] === second[column - 1] ? 0 : 1));
-      diagonal = above;
-    }
-  }
-  return previous[second.length];
 }
 
 function fuzzyIncludes(value, expected) {
@@ -90,25 +77,42 @@ function matchingSpec(line, specs) {
   return specs.find((spec) => spec.aliases.some((alias) => lineMatchesAlias(line, alias)));
 }
 
+/** Bir tablo hücresindeki etiketin hangi alana ait olduğunu bulur; "Adı" ile "Adı Soyadı" karışmasın diye en yakın etiket seçilir. */
+export function findFieldSpec(label, sectionName) {
+  const text = normalizeText(String(label ?? "").split("\n")[0].length > 3 ? label : String(label ?? "").replace(/\n/g, " "));
+  let best = null;
+  let bestScore = 0;
+  for (const spec of sectionSpecs[sectionName] || []) {
+    for (const alias of spec.aliases) {
+      const expected = normalizeText(alias);
+      const score = levenshteinScore(text, expected) + (text.startsWith(expected) ? 0.5 : 0);
+      if ((fuzzyIncludes(text, expected) || text.startsWith(expected)) && score > bestScore) { best = spec; bestScore = score; }
+    }
+  }
+  return best;
+}
+
+const levenshteinScore = (text, expected) => 1 - levenshtein(text, expected) / Math.max(text.length, expected.length, 1);
+
 function isBoundary(line, specs = allSpecs) {
   const normalized = normalizeText(line);
   return Boolean(matchingSpec(line, specs)) || extraBoundaries.some((boundary) => normalized.includes(boundary));
 }
 
-function transformValue(value, type) {
+export function transformValue(value, type) {
   const cleaned = cleanValue(value);
   if (!cleaned) return "";
   if (type === "identity") return cleaned.match(/\b\d{11}\b/)?.[0] || "";
   if (type === "studentNo") return cleaned.match(/\b\d{6,15}\b/)?.[0] || cleaned.replace(/\D/g, "");
   if (type === "number") return cleaned.replace(",", ".").match(/\d+(?:\.\d+)?/)?.[0] || "";
   if (type === "date") return cleaned.match(/\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})\b/)?.[0] || "";
-  if (type === "academicYear") return cleaned.match(/20\d{2}\s*[-/]\s*20\d{2}(?:\s+(?:guz|bahar))?/i)?.[0] || "";
+  if (type === "academicYear") return cleaned.match(/20\d{2}\s*[-/]\s*20\d{2}(?:\s+(?:güz|guz|bahar|yaz))?/i)?.[0] || "";
   if (type === "email") return cleaned.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || "";
   if (type === "phone") return cleaned.match(/(?:\+?\d{1,3}|0)?[\s().-]*\d{3}[\s().-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}/)?.[0] || "";
   if (type === "boolean") {
     const normalized = normalizeText(cleaned);
-    if (/^(e|evet)\b/.test(normalized)) return true;
-    if (/^(h|hayir)\b/.test(normalized)) return false;
+    if (/^(e|evet)(?![a-z0-9-])/.test(normalized)) return true;
+    if (/^(h|hayir)(?![a-z0-9-])/.test(normalized)) return false;
     return "";
   }
   if (type === "health") {
@@ -182,7 +186,7 @@ function assignSection(result, sectionName, lines) {
     if (identity) setPath(result, "student.identityNo", identity);
     if (identity && !result.student?.nationality) setPath(result, "student.nationality", identity.startsWith("99") ? "Yabancı" : "T.C.");
     if (birthDate) setPath(result, "student.birthDate", birthDate);
-    if (academicYear) setPath(result, "student.academicYear", academicYear);
+    if (academicYear && !result.student?.academicYear) setPath(result, "student.academicYear", academicYear);
     if (department) setPath(result, "student.department", cleanValue(department));
     if (studentNumbers[0]) setPath(result, "student.studentNo", studentNumbers[0]);
     if (previousDays && !result.student?.previousInternshipDays) setPath(result, "student.previousInternshipDays", previousDays);
