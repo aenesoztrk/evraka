@@ -52,3 +52,12 @@ test("Cloud Vision'ın daire olarak okuduğu sıfır sayı alanında 0 olur", as
   const source = wordSource({ width: 200, height: 40, cells: [cell] }, visionWords(response([word("○", 90, 10, 110, 30, "EOL_SURE_SPACE")])));
   assert.equal((await source.readField(cell, { path: "student.previousInternshipDays", type: "number" })).value, "0");
 });
+
+test("tablonun sağına taşan el yazısı aynı satırdaki hücreye eklenir", async () => {
+  const cell = { left: 0, top: 0, right: 400, bottom: 40 };
+  const source = wordSource({ width: 1000, height: 40, cells: [cell] }, visionWords(response([
+    word("Umuttepe", 300, 10, 380, 30), word("İzmit", 390, 10, 440, 30, "EOL_SURE_SPACE"),
+    word("dipnot", 900, 10, 980, 30, "EOL_SURE_SPACE"),
+  ])));
+  assert.equal((await source.read(cell)).text, "Umuttepe İzmit");
+});

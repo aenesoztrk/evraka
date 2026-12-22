@@ -112,6 +112,26 @@ classDiagram
   ValidationRule <|-- UserMatchRule
   ValidationRule <|-- DatasetMatchRule
   ValidatorEngine o-- ValidationRule
+  class ReferenceMatcher {
+    -entries
+    +threshold
+    +margin
+    +key(value)
+    +score(inputKey, entryKey)
+    +rank(text)
+    +match(text)
+  }
+  class DepartmentMatcher {
+    +key(value)
+    +score(inputKey, entryKey)
+  }
+  class AddressMatcher {
+    -provinces
+    -districts
+    +correct(address)
+  }
+  ReferenceMatcher <|-- DepartmentMatcher
+  AddressMatcher o-- ReferenceMatcher
 ```
 
 - Kapsülleme: `ValidatorEngine` kural listesini özel `#rules` alanında saklar; `PdfReader` metin katmanı okumasını özel `#readTextLayer` metodunda gizler.
@@ -174,6 +194,16 @@ erDiagram
 `GOOGLE_VISION_API_KEY` tanımlıysa her sayfa bir kez Google Cloud Vision `DOCUMENT_TEXT_DETECTION` ile okunur. Dönen kelimeler koordinatlarına göre aynı tablo hücrelerine dağıtılır; böylece el yazısı da alan alan okunur. Vision'a ulaşılamazsa veya hata dönerse sayfa Tesseract ile okunur ve nedeni `ocrFallbackReason` alanına yazılır.
 
 Sınırlama: Tesseract bir el yazısı modeli değildir; el yazılı belgelerde hata oranı yüksektir. Okunamayan alanlar raporda uyuşmazlık üretir ve admin belgeyi gözle inceleyip gerekçe yazarak onaylayabilir.
+
+## Liste ile düzeltme
+
+OCR ile okunan belgelerde bölüm ve adres alanları sabit listelerle karşılaştırılır: `backend/data/engineering-departments.json` (78 mühendislik bölümü) ve `backend/data/turkey-provinces.json` (81 il, 973 ilçe). Benzerlik, Türkçe karakterler sadeleştirildikten sonra Levenshtein uzaklığıyla hesaplanır. Rakam içeren kelimelerde OCR karışıklıkları harfe çevrilir (örn. `12mit` → `izmit`).
+
+- Bölüm: ortak "Mühendisliği" eki yerine bölümü ayıran kısma ağırlık verilir. En iyi aday en az %55 benzer olmalı ve ikinci adaydan en az 6 puan önde olmalıdır. Yazıda "mühendis" geçmiyorsa bölüm adının en az %75 benzer olması gerekir; böylece Psikoloji veya Bilgisayar Programcılığı gibi bölümler eşleşmez.
+- İl: adresteki son eşleşen kelime %70 benzerlikle il kabul edilir. İlçe listesinde birebir geçen kelimeler il adayı sayılmaz (`İzmit` kelimesi İzmir'e çevrilmez).
+- İlçe: yalnızca bulunan ilin ilçeleri arasında ve ilin yanındaki kelimelerde %70 benzerlikle aranır. İl yazılmamışsa tek bir ile ait ilçe adından il bulunur. İlçe bulunduğunda yanındaki kelime o ile %50 benziyorsa il olarak düzeltilir (`İzmit / Kocodi` → `Kocaeli`).
+
+Yapılan her düzeltme özgün değer, yeni değer ve benzerlik oranıyla `extractionMeta.referenceCorrections` alanına yazılır; belge kartında ve Word raporunda gösterilir. Metin katmanından veya Word'den okunan belgelere düzeltme uygulanmaz; bu belgelerdeki yazım hatası belge hatası olarak raporda kalır.
 
 ## Güvenlik
 

@@ -311,6 +311,7 @@ function uploadedDocumentCardTemplate(application) {
     ["Yüklenme", application.updatedAt ? new Date(application.updatedAt).toLocaleString("tr-TR") : "—"],
     ["Okuma yöntemi", `${methods[meta.method] || meta.method || "—"}${Number.isFinite(meta.confidence) ? ` · OCR güveni %${Math.round(meta.confidence)}` : ""}`],
     ["SHA-256", file.sha256 ? `${file.sha256.slice(0, 16)}…` : "—"],
+    ...(meta.referenceCorrections?.length ? [["Liste düzeltmeleri", meta.referenceCorrections.map(item => `${item.original} → ${item.corrected} (%${Math.round(item.score * 100)})`).join("; ")]] : []),
   ];
   return `<article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Yüklenen belge</h3><p>Sisteme yüklenen orijinal dosya</p></div><div class="page-head-actions"><button class="dash-secondary" data-download-document="${escapeHtml(application._id)}">↓ İndir</button><button class="dash-primary" data-view-document="${escapeHtml(application._id)}">▤ Görüntüle</button></div></div><div class="info-list">${details.map(([label, value]) => `<div class="info-item"><i>•</i><div><b>${escapeHtml(label)}</b><span>${escapeHtml(value)}</span></div></div>`).join("")}</div></article>`;
 }

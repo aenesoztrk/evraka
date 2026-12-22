@@ -44,6 +44,7 @@ Backend ilk açılışta `ADMIN_BOOTSTRAP_EMAIL` ve `ADMIN_BOOTSTRAP_PASSWORD` t
 ## Final kapsamı
 
 - JPEG/PNG ve taranmış PDF için hücre tabanlı OCR (Google Cloud Vision, yedek olarak Tesseract), DOC/DOCX/PDF için belge metni çıkarma
+- OCR ile okunan bölüm, il ve ilçe adlarının 78 mühendislik bölümü ile 81 il / 973 ilçe listesinden benzerlik oranına göre düzeltilmesi
 - OCR’ın okuyamadığı belgeler için gerekçeli yönetici onayı ve başvuru bazında Word raporu
 - Kimlik, telefon, e-posta, adres, öğretim yılı, 30 gün, staj günü, imza/kaşe ve mühendis sayısı kontrolleri
 - Veri seti ile öğrenci bilgisi karşılaştırması

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { Application } from "../models/Application.js";
+import { correctExtraction } from "../domain/matching/referenceCorrector.js";
 import { DatasetRecord } from "../models/DatasetRecord.js";
 import { User } from "../models/User.js";
 import { DocumentReaderFactory } from "../domain/readers/DocumentReaderFactory.js";
@@ -126,10 +127,10 @@ export async function processDocumentUpload({ applicationId, studentId, file, st
     await application.save();
     const extraction = processingPlan.deferEntireReader
       ? { data: {}, text: "", meta: { method: "image-ocr-deferred", processedPages: 0, requiresOcr: true, approvalAnalysisAvailable: false } }
-      : await DocumentReaderFactory.create(file.mimetype).read(file, {
+      : correctExtraction(await DocumentReaderFactory.create(file.mimetype).read(file, {
         allowOcr: processingPlan.allowOcr,
         analyzeApprovals: processingPlan.analyzeApprovals,
-      });
+      }));
     if (application.stage === "final") assertEk16Content(extraction.text);
     application.extractedData = extraction.data;
     application.extractionMeta = extraction.meta;

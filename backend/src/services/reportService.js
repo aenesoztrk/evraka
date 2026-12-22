@@ -51,6 +51,7 @@ export async function createApplicationReport(application) {
     ["Durum", statusLabels[application.status] || application.status],
     ["Belge", application.document?.originalName],
     ["Okuma yöntemi", [meta.method, Number.isFinite(meta.confidence) ? `OCR güveni %${Math.round(meta.confidence)}` : ""].filter(Boolean).join(" · ")],
+    ...(meta.referenceCorrections?.length ? [["Liste düzeltmeleri", meta.referenceCorrections.map((item) => `${item.original} → ${item.corrected} (%${Math.round(item.score * 100)})`).join("; ")]] : []),
     ...(review?.approved ? [["Yönetici onayı", `${dateTime(review.reviewedAt)} · ${review.note}`]] : []),
   ];
   const document = new Document({

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import readXlsxFile from "read-excel-file/node";
+import { correctExtraction } from "../domain/matching/referenceCorrector.js";
 import { DocumentReaderFactory } from "../domain/readers/DocumentReaderFactory.js";
 import { DatasetRecord } from "../models/DatasetRecord.js";
 import { AppError } from "../utils/AppError.js";
@@ -110,7 +111,7 @@ async function readSpreadsheet(file, kind) {
 }
 
 async function readDocument(file, mimeType) {
-  const extraction = await DocumentReaderFactory.create(mimeType).read(file, { allowOcr: true, analyzeApprovals: false });
+  const extraction = correctExtraction(await DocumentReaderFactory.create(mimeType).read(file, { allowOcr: true, analyzeApprovals: false }));
   return { record: recordFromExtraction(extraction.data), meta: extraction.meta || {} };
 }
 

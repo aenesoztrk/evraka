@@ -13,6 +13,7 @@ const signatureInkPixels = 650;
 const approvalInkThreshold = 0.008;
 const minimumFieldCount = 12;
 const unreadInkPixels = 30;
+const overflowRatio = 0.08;
 
 async function recognizeCell(worker, page, cell, { whitelist = "", mode = "6", scale = 2 } = {}) {
   const crop = await cropCell(page, cell, { scale });
@@ -203,7 +204,10 @@ export function wordSource(page, words, getWorker) {
   for (const word of words) {
     const x = (word.left + word.right) / 2;
     const y = (word.top + word.bottom) / 2;
-    const cell = page.cells.find((item) => x >= item.left && x <= item.right && y >= item.top && y <= item.bottom);
+    const cell = page.cells.find((item) => x >= item.left && x <= item.right && y >= item.top && y <= item.bottom)
+      || page.cells
+        .filter((item) => y >= item.top && y <= item.bottom && item.right <= x && x - item.right < page.width * overflowRatio)
+        .sort((first, second) => second.right - first.right)[0];
     if (cell) byCell.set(cell, [...(byCell.get(cell) || []), word]);
   }
   const cache = new Map();
@@ -269,6 +273,10 @@ export async function scanFormPage(source, page, state) {
       const spec = isLabelColumn && row[index + 1] ? findFieldSpec(result.text, state.section) : null;
       if (!spec) continue;
       const field = await source.readField(row[index + 1], spec);
+      if (spec.path.endsWith("address") && index === 0 && row.length === 3 && typeof field.value === "string") {
+        const extra = (await read(row[2])).text.replace(/\s+/g, " ").trim();
+        if (extra && !findFieldSpec(extra, state.section) && !/imza|kase/.test(normalizeText(extra))) field.value = [field.value, extra].filter(Boolean).join(" ");
+      }
       state.matched += 1;
       state.texts.push(`${result.text}\n${field.text ?? field.value}`);
       if (Number.isFinite(field.confidence)) state.confidences.push(field.confidence);
