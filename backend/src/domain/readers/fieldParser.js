@@ -173,7 +173,7 @@ function assignSection(result, sectionName, lines) {
   if (sectionName === "student") {
     const identity = text.match(/\b\d{11}\b/)?.[0];
     const birthDate = text.match(/\b\d{1,2}[./-]\d{1,2}[./-]\d{4}\b/)?.[0];
-    const academicYear = text.match(/20\d{2}\s*[-/]\s*20\d{2}/)?.[0];
+    const academicYear = text.match(/20\d{2}\s*[-/–—]\s*20\d{2}/)?.[0];
     const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0];
     const phone = text.match(/(?:\+?90|0)?\s*5\d{2}[\s().-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}/)?.[0];
     const checkedStatus = text.match(/([1-6])\s*-?\s*[☒☑■xX]/)?.[1];

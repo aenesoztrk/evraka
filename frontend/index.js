@@ -530,7 +530,7 @@ const reportsAdminTemplate = () => `
   <div class="dashboard-grid"><article class="panel-card chart-card"><div class="panel-card-head"><div><h3>Son yedi gün</h3><p>Günlük başvuru ve hazır kayıt sayısı</p></div></div><div class="chart-bars" id="report-daily-bars"></div></article><article class="panel-card"><div class="panel-card-head"><div><h3>Sık görülen doğrulama sorunları</h3><p>Gerçek kural sonuçları</p></div></div><div class="results-list" id="report-rule-list"><div class="result-row warn"><i>…</i><div><b>Rapor hazırlanıyor</b><span>Doğrulama sonuçları yükleniyor.</span></div></div></div></article></div>`;
 
 function academicYearOf(application) {
-  return String(application.manualData?.student?.academicYear || "").match(/20\d{2}\s*[-/]\s*20\d{2}/)?.[0]?.replace(/\s/g, "").replace("/", "-") || "—";
+  return String(application.manualData?.student?.academicYear || "").match(/20\d{2}\s*[-/–—]\s*20\d{2}/)?.[0]?.replace(/\s/g, "").replace(/[/–—]/, "-") || "—";
 }
 
 const ek17Group = application => `${application.manualData?.student?.department || "—"} · ${academicYearOf(application)}`;

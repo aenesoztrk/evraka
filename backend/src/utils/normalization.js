@@ -96,7 +96,7 @@ export function toComparable(value, path = "") {
   const normalizedPath = path.toLowerCase();
   if (normalizedPath.includes("phone")) return normalizePhone(value);
   if (normalizedPath.includes("date")) return normalizeDate(value);
-  if (normalizedPath.includes("academicyear")) return String(value ?? "").match(/20\d{2}\s*[-/]\s*20\d{2}/)?.[0]?.replace(/\s|\//g, (character) => character === "/" ? "-" : "") || normalizeText(value);
+  if (normalizedPath.includes("academicyear")) return String(value ?? "").match(/20\d{2}\s*[-/–—]\s*20\d{2}/)?.[0]?.replace(/\s|[/–—]/g, (character) => (/\s/.test(character) ? "" : "-")) || normalizeText(value);
   if (/(days|count|status)$/i.test(path)) return normalizeNumber(value);
   if (/(abroad|weekendwork|paid|signaturepresent|stamppresent|studentsigned|advisorsigned)$/i.test(path)) return normalizeBoolean(value);
   if (normalizedPath.includes("identityno")) return String(value ?? "").replace(/\D/g, "");

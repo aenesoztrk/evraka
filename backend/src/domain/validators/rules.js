@@ -16,8 +16,8 @@ function compareProfile(expected, data, fields) {
       actualValue = fullAddress(actualValue);
     }
     if (actualPath.endsWith("academicYear")) {
-      expectedValue = String(expectedValue).match(/20\d{2}\s*[-/]\s*20\d{2}/)?.[0] || expectedValue;
-      actualValue = String(actualValue).match(/20\d{2}\s*[-/]\s*20\d{2}/)?.[0] || actualValue;
+      expectedValue = String(expectedValue).match(/20\d{2}\s*[-/–—]\s*20\d{2}/)?.[0] || expectedValue;
+      actualValue = String(actualValue).match(/20\d{2}\s*[-/–—]\s*20\d{2}/)?.[0] || actualValue;
     }
     if (expectedValue === undefined || expectedValue === null || expectedValue === "") return [];
     return toComparable(expectedValue, actualPath) === toComparable(actualValue, actualPath) ? [] : [label];
@@ -113,7 +113,7 @@ export class AcademicDateRule extends ValidationRule {
   constructor() { super("ACADEMIC_DATE", "Öğretim yılı ve teslim tarihi"); }
   validate({ data, application }) {
     const academicYear = String(getPath(data, "student.academicYear") ?? "");
-    const match = academicYear.match(/(20\d{2})\s*[-/]\s*(20\d{2})/);
+    const match = academicYear.match(/(20\d{2})\s*[-/–—]\s*(20\d{2})/);
     const issues = [];
     if (!match || Number(match[2]) !== Number(match[1]) + 1) issues.push("Öğretim yılı ardışık iki yıl olmalıdır.");
     if (!/\b(?:guz|bahar|yaz)\b/.test(normalizeText(academicYear))) issues.push("Yarıyıl bilgisi eksik. Örnek: 2026-2027 Güz.");

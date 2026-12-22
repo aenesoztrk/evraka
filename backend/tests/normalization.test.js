@@ -31,3 +31,8 @@ test("adres karşılaştırmasında noktalama çevresindeki boşluklar yok sayı
   assert.equal(typed, read);
   assert.notEqual(toComparable("Gebze / Kocaeli", "company.address"), toComparable("Darıca / Kocaeli", "company.address"));
 });
+
+test("öğretim yılında uzun tire normal tireyle aynı sayılır", () => {
+  assert.equal(toComparable("2026–2027 Güz", "student.academicYear"), toComparable("2026-2027 Güz", "student.academicYear"));
+  assert.equal(toComparable("2026 — 2027", "student.academicYear"), "2026-2027");
+});

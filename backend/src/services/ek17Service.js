@@ -18,7 +18,7 @@ const templateCapacity = 17;
 const lastStudentRow = firstStudentRow + templateCapacity - 1;
 
 function academicYearText(value) {
-  const match = String(value ?? "").match(/(20\d{2})\s*[-/]\s*(20\d{2})/);
+  const match = String(value ?? "").match(/(20\d{2})\s*[-/–—]\s*(20\d{2})/);
   return match ? `${match[1]}-${match[2]}` : "";
 }
 
