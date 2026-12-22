@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePlainText } from "../src/domain/readers/fieldParser.js";
+import { parsePlainText, transformValue } from "../src/domain/readers/fieldParser.js";
 
 const sampleText = `
 Yazılım Mühendisliği Bölümünde öğrenim gören aşağıda kimlik bilgileri verilen öğrencimizin
@@ -73,4 +73,10 @@ test("Ek-16 bölümlerini birbirine karıştırmadan ayrıştırır", () => {
   assert.equal(data.company.internshipDays, "20");
   assert.equal(data.employer.name, "Ahmet Demir");
   assert.equal(data.employer.phone, "0262 000 00 01");
+});
+
+test("tiresi okunamayan öğretim yılı ardışık yıllarsa kabul edilir", () => {
+  assert.equal(transformValue("2026 2027 Bahar", "academicYear"), "2026-2027 Bahar");
+  assert.equal(transformValue("2026 - 2027 Güz", "academicYear"), "2026 - 2027 Güz");
+  assert.equal(transformValue("2026 2029", "academicYear"), "");
 });

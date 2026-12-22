@@ -125,7 +125,10 @@ function analyzeEmployerCell(page, cell, recognized, data) {
     || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
   const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
   const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 75 && /[\p{L}\d]{2}/u.test(word.text)));
-  const masks = [...labelWords, ...readable].map(grow);
+  const heights = readable.flatMap((line) => line.words).map((word) => word.bottom - word.top).sort((first, second) => first - second);
+  const typicalHeight = heights[Math.floor(heights.length / 2)] || labelHeight;
+  const signatureLike = (word) => word.confidence < 75 && word.bottom - word.top > typicalHeight * 1.6;
+  const masks = [...labelWords, ...readable.flatMap((line) => (line.words?.length ? line.words.filter((word) => !signatureLike(word)) : [line]))].map(grow);
   const employerInk = inkRatio(page, cell, labelWords.map(grow));
   const employerSignatureInk = inkRatio(page, cell, masks);
   return {
