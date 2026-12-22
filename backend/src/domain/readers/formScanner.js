@@ -2,7 +2,7 @@ import { normalizeText, setPath } from "../../utils/normalization.js";
 import { similarity } from "../../utils/similarity.js";
 import { stampTextDetected } from "./approvalLayout.js";
 import { findFieldSpec, transformValue } from "./fieldParser.js";
-import { cropCell, groupRows, inkRatio, readCheckedBox } from "./pageImage.js";
+import { cropCell, groupRows, hasRegularHatching, inkRatio, readCheckedBox } from "./pageImage.js";
 
 const whitelists = {
   identity: "0123456789", studentNo: "0123456789", number: "0123456789",
@@ -48,7 +48,11 @@ function parseCellValue(text, type) {
   if (type === "email") return transformValue(joinEmail(text.split("\n")), "email");
   if (type === "website") return transformValue(text.replace(/\s+/g, ""), type);
   if (type === "date") return transformValue(repairDigits(text).replace(/\s+/g, "").replace(/,/g, "."), "date");
-  if (["number", "phone", "academicYear"].includes(type)) return transformValue(repairDigits(text), type);
+  if (type === "academicYear") {
+    // Handwritten separators sometimes disappear between the two year tokens.
+    return transformValue(repairDigits(text).replace(/\b(20\d{2})[\s–—-]+(20\d{2})\b/, "$1-$2"), type);
+  }
+  if (["number", "phone"].includes(type)) return transformValue(repairDigits(text), type);
   return transformValue(text, type);
 }
 
@@ -77,12 +81,17 @@ async function readField(worker, page, cell, spec) {
     return { text, confidence, empty, contact, value: contact.email && contact.phone ? text : "" };
   };
   const first = await read({});
-  if (first.empty || (first.value !== "" && first.confidence >= 88)) return first;
+  if (first.empty || (!isContact && first.value !== "" && first.confidence >= 88)) return first;
   const readings = [first, await read({ scale: 1 }), await read({ scale: 1.5 }), await read({ scale: 3 })];
   if (whitelists[spec.type]) readings.push(await read({ whitelist: whitelists[spec.type], mode: "7" }));
   if (["boolean", "number"].includes(spec.type)) readings.push(await read({ whitelist: whitelists[spec.type], mode: "10", scale: 1.5 }));
   if (isContact) {
     const pick = (type) => pickByVote(readings.map((reading) => ({ ...reading, value: reading.contact[type] })), type);
+    // Recheck disputed characters independently of the user profile.
+    const emails = readings.map(r => r.contact.email);
+    if (!emails[0] || new Set(emails).size > 1) {
+      for (const scale of [1.75, 2.25, 2.5]) readings.push(await read({ scale }));
+    }
     const email = pick("email");
     const phone = pick("phone");
     return { text: first.text, confidence: Math.min(email?.confidence ?? 0, phone?.confidence ?? 0), contact: { email: email?.value, phone: phone?.value } };
@@ -107,7 +116,7 @@ function nextSection(current, labels) {
 function analyzeEmployerCell(page, cell, recognized, data) {
   const { lines } = recognized;
   const label = lines.find((line) => /imza|kase/.test(normalizeText(line.text)));
-  const contents = lines.filter((line) => line !== label && line.text.replace(/[^\p{L}\d]/gu, "").length > 1);
+  const contents = lines.filter((line) => line !== label && (!line.fromTextLayer || inkRatio(page, line) > 0.005) && line.text.replace(/[^\p{L}\d]/gu, "").length > 1);
   const employerName = normalizeText(data.employer?.name);
   const surname = employerName.split(" ").at(-1) || "";
   const companyWords = normalizeText(data.company?.name).split(/[^a-z0-9]+/).filter((word) => word.length >= 4);
@@ -124,13 +133,23 @@ function analyzeEmployerCell(page, cell, recognized, data) {
     || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
   const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
   const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 75 && /[\p{L}\d]{2}/u.test(word.text)));
-  const masks = [...(label ? label.words : []), ...readable].map(grow);
+  // Vision can group a cursive signature and printed stamp into a single line.
+  // Keep unusually tall, uncertain strokes outside the printed-text mask.
+  const printed = readable.flatMap(line => {
+    const trusted = line.words.filter(w => w.confidence >= 75);
+    const height = Math.max(...trusted.map(w => w.bottom - w.top));
+    return line.words.some(w => w.confidence < 75 && w.bottom - w.top > height * 1.6)
+      ? line.words.filter(w => w.confidence >= 75 || w.bottom - w.top <= height * 1.6)
+      : [line];
+  });
+  const masks = [...(label ? label.words : []), ...printed].map(grow);
   const employerInk = inkRatio(page, cell, (label ? label.words : []).map(grow));
   const employerSignatureInk = inkRatio(page, cell, masks);
+  const hatching = hasRegularHatching(page, cell, masks);
   return {
     employerInk, employerSignatureInk,
-    employerSignatureSignal: contents.some(isWrittenName) || employerSignatureInk * (cell.right - cell.left) * (cell.bottom - cell.top) > signatureInkPixels,
-    employerStampSignal: stampText || employerInk > 0.12,
+    employerSignatureSignal: !hatching && (contents.some(isWrittenName) || employerSignatureInk * (cell.right - cell.left) * (cell.bottom - cell.top) > signatureInkPixels),
+    employerStampSignal: stampText || (!hatching && employerInk > 0.12),
     employerStampText: stampContents,
   };
 }
@@ -270,9 +289,17 @@ export async function scanFormPage(source, page, state) {
       const employerBox = state.section === "employer" && index >= 2 && !state.employerBoxFound && cell.bottom - cell.top > (row[0].bottom - row[0].top) * 2;
       if ((/imza/.test(text) && /kase/.test(text)) || employerBox) { state.employerBoxFound = true; pending.push({ type: "employer", cell, result }); continue; }
       if (/imza/.test(text) || /belge uzerindeki/.test(text)) { pending.push({ type: cell.left < page.width * 0.4 ? "student" : "advisor", cell, result }); continue; }
-      const spec = isLabelColumn && row[index + 1] ? findFieldSpec(result.text, state.section) : null;
+      if (!isLabelColumn) continue;
+      const spec = findFieldSpec(result.text, state.section);
       if (!spec) continue;
-      const field = await source.readField(row[index + 1], spec);
+      let valueCell = row[index + 1];
+      // Some forms have no full-width divider between phone and health options.
+      if (!valueCell && spec.type === "health") {
+        valueCell = page.cells.find(other => other.left >= cell.right && other.left - cell.right < 24
+          && other.top < cell.top && other.bottom >= cell.bottom - 14);
+      }
+      if (!valueCell) continue;
+      const field = await source.readField(valueCell, spec);
       if (spec.path.endsWith("address") && index === 0 && row.length === 3 && typeof field.value === "string") {
         const extra = (await read(row[2])).text.replace(/\s+/g, " ").trim();
         if (extra && !findFieldSpec(extra, state.section) && !/imza|kase/.test(normalizeText(extra))) field.value = [field.value, extra].filter(Boolean).join(" ");

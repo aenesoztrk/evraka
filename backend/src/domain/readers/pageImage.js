@@ -144,7 +144,7 @@ function findCells({ lines, width, height }) {
     const boxWidth = right - left + 1;
     const boxHeight = bottom - top + 1;
     const touchesEdge = left === 0 || top === 0 || right === width - 1 || bottom === height - 1;
-    if (touchesEdge || boxWidth < 70 || boxHeight < 28) continue;
+    if (touchesEdge || boxWidth < 70 || boxHeight < 20) continue;
     cells.push({ left, top, right: right + 1, bottom: bottom + 1, area });
   }
   const contains = (outer, inner) => outer !== inner && inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
@@ -162,6 +162,28 @@ export function groupRows(cells) {
     else rows.push({ top: cell.top, cells: [cell] });
   }
   return rows.map((row) => row.cells.sort((first, second) => first.left - second.left));
+}
+
+// Repeated hatching produces nearly equally spaced strokes on many scan lines.
+export function hasRegularHatching(page, cell, masks) {
+  let rows = 0;
+  for (let y = Math.max(0, Math.ceil(cell.top)); y < Math.min(page.height, cell.bottom); y += 2) {
+    const starts = [];
+    let previous = false;
+    for (let x = Math.max(0, Math.ceil(cell.left)); x < Math.min(page.width, cell.right); x++) {
+      const index = y * page.width + x;
+      const dark = page.data[index] < darkThreshold && !page.lineZone[index]
+        && !masks.some(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom);
+      if (dark && !previous) starts.push(x);
+      previous = dark;
+    }
+    if (starts.length < 8) continue;
+    const gaps = starts.slice(1).map((x, i) => x - starts[i]).sort((a, b) => a - b);
+    const median = gaps[Math.floor(gaps.length / 2)];
+    if (median >= 5 && gaps.filter(g => Math.abs(g - median) <= 2).length >= gaps.length * 0.8) rows++;
+    if (rows >= 6) return true;
+  }
+  return false;
 }
 
 export function inkRatio(page, region, masks = []) {
@@ -212,6 +234,7 @@ export const pageToPng = (page) => fromRaw(page).withMetadata({ density: 200 }).
 export function readCheckedBox(page, cell) {
   const visited = new Set();
   const boxes = [];
+  const candidates = [];
   const isDark = (x, y) => page.data[y * page.width + x] < darkThreshold;
   const isEdge = (x, y) => page.data[y * page.width + x] < lineThreshold;
   for (let y = cell.top + 2; y < cell.bottom - 2; y += 1) {
@@ -234,7 +257,25 @@ export function readCheckedBox(page, cell) {
         }
       }
       const box = { left, right, top, bottom, width: right - left + 1, height: bottom - top + 1 };
+      if (box.width >= 12 && box.width <= 80 && box.height >= 12 && box.height <= 80) candidates.push(box);
       if (box.width >= 12 && box.width <= 60 && box.height >= 12 && box.height <= 60 && box.width / box.height > 0.7 && box.width / box.height < 1.45 && hasSquareOutline(page, box, isEdge)) boxes.push(box);
+    }
+  }
+  // A check mark can extend beyond its outline. Use five intact neighbours
+  // to size the sixth border, but still require all four edges and interior ink.
+  if (boxes.length === 5) {
+    const median = key => boxes.map(b => b[key]).sort((a, b) => a - b)[2];
+    const width = median("width"), height = median("height"), column = median("left");
+    if (boxes.every(b => Math.abs(b.left - column) <= 5)) {
+      for (const b of candidates) {
+        if (boxes.includes(b) || b.width < width || b.height < height
+          || b.width > width * 1.8 || b.height > height * 1.8 || Math.abs(b.left - column) > width) continue;
+        const left = Math.max(b.left, Math.min(column, b.right - width + 1));
+        for (let top = b.top; top <= b.bottom - height + 1; top++) {
+          const outline = { left, top, width, height, right: left + width - 1, bottom: top + height - 1 };
+          if (hasSquareOutline(page, outline, isEdge)) { boxes.push(outline); break; }
+        }
+      }
     }
   }
   if (boxes.length !== 6) return null;
