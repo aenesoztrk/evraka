@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { recognizeWithVision, visionWords } from "../src/utils/visionOcr.js";
-import { wordSource } from "../src/domain/readers/formScanner.js";
+import { createScanState, fillFromTextLines, wordSource } from "../src/domain/readers/formScanner.js";
 
 const symbols = (text, breakType) => [...text].map((character, index, all) => ({
   text: character,
@@ -60,4 +60,19 @@ test("tablonun sağına taşan el yazısı aynı satırdaki hücreye eklenir", a
     word("dipnot", 900, 10, 980, 30, "EOL_SURE_SPACE"),
   ])));
   assert.equal((await source.read(cell)).text, "Umuttepe İzmit");
+});
+
+test("çizgisi olmayan satırlardaki alanlar sütun konumuna göre doldurulur", () => {
+  const cells = [0, 300, 600, 900].map((left, index, all) => ({ left, right: all[index + 1] ?? 1200, top: 100, bottom: 140 }));
+  const words = visionWords(response([
+    word("STAJ", 0, 40, 60, 60), word("YAPILAN", 70, 40, 160, 60), word("YERİN", 170, 40, 240, 60, "EOL_SURE_SPACE"),
+    word("Telefon", 10, 200, 90, 220), word("No", 95, 200, 120, 220, "SURE_SPACE"),
+    word("0262", 310, 200, 360, 220), word("321", 370, 200, 410, 220), word("45", 420, 200, 445, 220), word("67", 450, 200, 475, 220, "SURE_SPACE"),
+    word("Çalışan", 610, 200, 690, 220), word("Sayısı", 695, 200, 760, 220, "SURE_SPACE"), word("24", 910, 200, 940, 220, "EOL_SURE_SPACE"),
+  ]));
+  const state = createScanState();
+  state.data = { company: { employeeCount: "" } };
+  fillFromTextLines(state, { width: 1200, height: 400, cells }, words);
+  assert.equal(state.data.company.phone, "0262 321 45 67");
+  assert.equal(state.data.company.employeeCount, "24");
 });

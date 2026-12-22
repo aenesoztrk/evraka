@@ -56,7 +56,7 @@ export async function authenticate(identifier, password) {
   if (!user) throw new AppError("E-posta/öğrenci numarası veya şifre hatalı.", 401);
   if (user.isLocked) {
     const minutes = Math.ceil((user.lockUntil.getTime() - Date.now()) / 60_000);
-    throw new AppError(`Hesap geçici olarak kilitli. ${minutes} dakika sonra tekrar deneyin.`, 423);
+    throw new AppError(`Hesap geçici olarak kilitli. ${minutes} dakika sonra tekrar deneyin.`, 423, { locked: true, userId: String(user._id) });
   }
   const correct = await bcrypt.compare(String(password ?? ""), user.passwordHash);
   if (!correct) {
@@ -64,9 +64,11 @@ export async function authenticate(identifier, password) {
     if (user.loginAttempts >= 5) {
       user.lockUntil = new Date(Date.now() + env.loginLockMinutes * 60_000);
       user.loginAttempts = 0;
+      await user.save();
+      throw new AppError(`5 hatalı deneme yapıldı. Hesap ${env.loginLockMinutes} dakika kilitlendi.`, 423, { locked: true, userId: String(user._id) });
     }
     await user.save();
-    throw new AppError("E-posta/öğrenci numarası veya şifre hatalı.", 401, { attemptsRemaining: Math.max(0, 5 - user.loginAttempts) });
+    throw new AppError("E-posta/öğrenci numarası veya şifre hatalı.", 401, { attemptsRemaining: Math.max(0, 5 - user.loginAttempts), userId: String(user._id) });
   }
   user.loginAttempts = 0;
   user.lockUntil = undefined;

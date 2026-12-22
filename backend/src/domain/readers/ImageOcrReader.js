@@ -3,7 +3,7 @@ import { BaseDocumentReader } from "./BaseDocumentReader.js";
 import { parsePlainText } from "./fieldParser.js";
 import { createOcrWorker } from "../../utils/ocr.js";
 import { stampTextDetected } from "./approvalLayout.js";
-import { createScanState, isReliableScan, ocrSource, scanFormPage, wordSource } from "./formScanner.js";
+import { createScanState, fillFromTextLines, isReliableScan, ocrSource, scanFormPage, wordSource } from "./formScanner.js";
 import { recognizeWithVision, visionEnabled } from "../../utils/visionOcr.js";
 import { pageToPng, preparePage } from "./pageImage.js";
 
@@ -128,6 +128,7 @@ export async function readScannedPages(pages) {
         }
       }
       await scanFormPage(source || ocrSource(await getWorker(), page), page, state);
+      if (source) fillFromTextLines(state, page, source.words);
     }
     const engine = visionTexts.length === pages.length ? "google-vision" : visionTexts.length ? "mixed" : "tesseract";
     const reliable = isReliableScan(state);

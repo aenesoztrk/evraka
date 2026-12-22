@@ -33,13 +33,20 @@ Belge yüklerken `stage=midterm` vize kapsamını, `stage=final` tüm doğrulama
 |---|---|---|
 | GET | `/admin/stats` | Panel sayaçları |
 | GET | `/admin/reports` | Gerçek doğrulama ve OCR rapor istatistikleri |
-| GET | `/admin/applications` | Filtreli ve sayfalı liste (`page`, `limit`) |
+| GET | `/admin/applications` | Filtreli ve sayfalı liste (`page`, `limit`, `status`, `department`, `from`, `to`, `search`, `academicYear`, `readiness=1/0`, `method=vision/tesseract/text`) |
 | GET | `/admin/applications/export.csv` | Başvuru listesini aynı filtrelerle CSV olarak indirir |
-| POST | `/admin/dataset` | Test veri seti: `dataset` alanında 1–20 dosya (XLSX, CSV veya EK-16 PDF). Yanıtta her dosya için `files[]` analiz raporu döner |
+| POST | `/admin/dataset` | Test veri seti: `dataset` alanında 1–20 dosya (XLSX, CSV veya PDF/Word/JPEG/PNG EK-16). Yanıtta her dosya için `files[]` analiz raporu döner |
 | GET | `/admin/datasets` | Veri seti aktarım geçmişi |
 | GET | `/admin/datasets/:batch/records` | Bir aktarımdaki öğrenci kayıtları ve kaynak dosya bilgisi (dosya içeriği hariç) |
-| GET | `/admin/dataset-records/:id/file` | Kaydın çıkarıldığı PDF. `?inline=1` ile tarayıcıda önizleme |
+| GET | `/admin/dataset-records/:id/file` | Kaydın çıkarıldığı EK-16 belgesi. `?inline=1` ile tarayıcıda önizleme |
 | DELETE | `/admin/datasets/:batch` | Bir veri seti aktarımını siler |
+| GET | `/admin/dataset-records` | Veri seti kayıtlarında ad veya öğrenci no ile arama (`search`, `page`, `limit`) |
+| POST | `/admin/dataset-records` | Tek öğrenciyi elle ekler (`elle-eklenen` aktarımı); aynı öğrenci noya sahip başvurular yeniden doğrulanır |
+| PATCH | `/admin/dataset-records/:id` | Veri seti kaydını düzeltir; ilgili tamamlanmamış başvurular yeniden doğrulanır |
+| DELETE | `/admin/dataset-records/:id` | Tek veri seti kaydını siler |
+| GET | `/admin/users` | Kullanıcılar, başvuru sayıları, hatalı deneme sayısı ve kilit durumu (`role`, `locked=1`, `search`) |
+| POST | `/admin/users/:id/unlock` | Kilitli hesabı açar ve hatalı deneme sayısını sıfırlar |
+| GET | `/admin/audit-logs` | Denetim kayıtları: başarısız girişler, kilitlenmeler, yönetici işlemleri (`action`, `success=0/1`, `page`) |
 | PATCH | `/admin/applications/:id` | Başvuruyu günceller |
 | DELETE | `/admin/applications/:id` | Başvuruyu siler |
 | POST | `/admin/applications/:id/complete` | Tamamlar ve Google Form gönderimini dener |

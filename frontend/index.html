@@ -319,16 +319,10 @@
         <div class="sidebar-profile">
           <div class="profile-avatar" id="profile-avatar">DY</div>
           <div><strong id="profile-name">Öğrenci</strong><span id="profile-number">—</span></div>
-          <button aria-label="Profil seçenekleri">•••</button>
+          <button aria-label="Hesap menüsü" aria-haspopup="menu" aria-expanded="false" data-account-menu>•••</button>
+          <div class="account-menu" role="menu" hidden><button type="button" role="menuitem" data-nav="profile">Profil bilgileri</button><button type="button" role="menuitem" class="account-logout" data-logout>Çıkış yap</button></div>
         </div>
         <nav class="side-nav" id="side-nav" aria-label="Panel menüsü"></nav>
-        <div class="sidebar-help">
-          <div class="help-icon">?</div>
-          <strong>Yardıma mı ihtiyacın var?</strong>
-          <span>Süreç hakkında hızlı destek al.</span>
-          <button data-toast="Destek merkezi bu proje kapsamına dahil değildir.">Destek merkezi</button>
-        </div>
-        <button class="logout-button" id="logout-button"><span>↪</span> Güvenli çıkış</button>
       </aside>
 
       <div class="dashboard-area">
@@ -340,7 +334,7 @@
           <div class="dashboard-header-actions">
             <div class="dashboard-search"><span>⌕</span><input type="search" placeholder="Ara..." aria-label="Panelde ara" /><kbd>⌘K</kbd></div>
             <button class="icon-button" data-toast="Yeni bildirimin bulunmuyor." aria-label="Bildirimler"><span class="notification-dot"></span>♢</button>
-            <button class="header-profile" data-nav="profile"><span id="header-avatar">Ö</span><div><strong id="header-name">Öğrenci</strong><small id="header-role">Öğrenci</small></div><i>⌄</i></button>
+            <div class="account-menu-wrap"><button class="header-profile" aria-haspopup="menu" aria-expanded="false" data-account-menu><span id="header-avatar">Ö</span><div><strong id="header-name">Öğrenci</strong><small id="header-role">Öğrenci</small></div><i>⌄</i></button><div class="account-menu" role="menu" hidden><button type="button" role="menuitem" data-nav="profile">Profil bilgileri</button><button type="button" role="menuitem" class="account-logout" data-logout>Çıkış yap</button></div></div>
           </div>
         </header>
         <div id="dashboard-content" class="dashboard-content"></div>

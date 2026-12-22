@@ -23,7 +23,7 @@ const pdfFieldLabels = [
   ["email", "E-posta"], ["phone", "Telefon"], ["healthStatus", "Sağlık statüsü"],
 ];
 
-const studentFields = ["name", "identityNo", "nationality", "studentNo", "birthDate", "address", "department", "academicYear", "previousInternshipDays", "email", "phone", "healthStatus"];
+export const studentFields = ["name", "identityNo", "nationality", "studentNo", "birthDate", "address", "department", "academicYear", "previousInternshipDays", "email", "phone", "healthStatus"];
 
 function toDate(value) {
   if (!value) return undefined;

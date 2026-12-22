@@ -1,4 +1,5 @@
 const state = {
+  recordCache: new Map(),
   role: "student",
   page: "overview",
   selectedFile: null,
@@ -51,15 +52,20 @@ const navItems = {
     { id: "applications", label: "Tüm Başvurular", icon: "▤" },
     { id: "completed", label: "Tamamlananlar", icon: "✓" },
     { id: "dataset", label: "Veri Seti", icon: "⇧" },
+    { id: "users", label: "Öğrenciler", icon: "☺" },
     { type: "title", label: "Belgeler" },
     { id: "reports", label: "Raporlar", icon: "▥" },
     { id: "ek17", label: "Ek-17 Oluştur", icon: "+" },
+    { type: "title", label: "Güvenlik" },
+    { id: "audit", label: "Giriş Kayıtları", icon: "⚑" },
     { id: "profile", label: "Yönetici Profili", icon: "○" },
   ],
 };
 
 const pageTitles = {
   overview: "Genel Bakış",
+  users: "Öğrenciler",
+  audit: "Giriş Kayıtları",
   manual: "Ek-16 Bilgi Formu",
   upload: "Evrak Yükle",
   report: "Kontrol Raporu",
@@ -208,8 +214,16 @@ function booleanOptions(path, fallback = false) {
   return `<option value="false" ${!value ? "selected" : ""}>Hayır</option><option value="true" ${value ? "selected" : ""}>Evet</option>`;
 }
 
+function manualFormHead() {
+  if (state.role !== "admin" || !state.application?._id) return `<div class="dashboard-page-head"><div><h2>Ek-16 bilgi formu</h2><p>Belgedeki bilgilerle karşılaştırılacak alanları eksiksiz gir. Bilgilerin başvuru kaydında güvenle saklanır.</p></div><div class="page-head-actions"><span class="api-state">Veri kaydı aktif</span>`;
+  const application = state.application;
+  const name = application.manualData?.student?.name || application.student?.name || "Öğrenci";
+  const note = application.status === "completed" ? "Tamamlanmış başvuru: öğrenci değiştiremez, yönetici olarak güncelliyorsun. Durum “Tamamlandı” olarak kalır." : "Kaydettiğinde başvuru yeniden doğrulanır.";
+  return `<div class="dashboard-page-head"><div><h2>Başvuruyu düzenle</h2><p>${escapeHtml(name)} · ${escapeHtml(note)} Değişiklik denetim kaydına yazılır.</p></div><div class="page-head-actions"><button class="dash-secondary" type="button" data-admin-open="${escapeHtml(application._id)}">← Rapora dön</button>`;
+}
+
 const manualFormTemplate = () => `
-  <div class="dashboard-page-head"><div><h2>Ek-16 bilgi formu</h2><p>Belgedeki bilgilerle karşılaştırılacak alanları eksiksiz gir. Bilgilerin başvuru kaydında güvenle saklanır.</p></div><div class="page-head-actions"><span class="api-state">Veri kaydı aktif</span><button class="dash-primary" form="manual-form" type="submit">Bilgileri kaydet</button></div></div>
+  ${manualFormHead()}<button class="dash-primary" form="manual-form" type="submit">Bilgileri kaydet</button></div></div>
   <form id="manual-form" class="manual-form">
     <section class="manual-section"><div class="manual-section-head"><i>01</i><div><h3>Öğrenci bilgileri</h3><p>Ek-16 belgesinin “Öğrencinin” bölümü</p></div></div><div class="manual-fields">
       <label>Ad soyad<input class="form-control" name="student.name" value="${nestedValue("student.name", state.session?.user?.name)}" required></label>
@@ -276,12 +290,43 @@ const reportTemplate = () => {
   const scoreCaption = analyzed ? `${total} kontrolün ${success} tanesi başarılı.` : "Belge yüklendiğinde skor hesaplanır.";
   const rows = combined.length ? combined : [{ title: "Henüz analiz yapılmadı", message: "Önce bilgi formunu kaydet ve Ek-16 belgesini yükle.", status: "warning" }];
   return `
-  <div class="dashboard-page-head"><div><h2>Kontrol raporu</h2><p>${escapeHtml(application?.document?.originalName || "Belge yüklenmedi")} · ${isFinal ? "Final doğrulamaları" : "Dosya kontrolü ve alan karşılaştırması"}</p></div><div class="page-head-actions">${application?.document?.originalName ? `<button class="dash-secondary" data-view-document="${escapeHtml(application._id)}">▤ Belgeyi görüntüle</button>` : ""}${isAdmin && application?.document?.originalName ? `<button class="dash-secondary" data-download-report="${escapeHtml(application._id)}">↓ Raporu indir</button>` : ""}<button class="dash-secondary" data-nav="manual">Bilgileri düzenle</button>${isAdmin ? reviewActionsTemplate(application) : `<button class="dash-primary" data-open-upload>⇧ ${application?.document ? "Yeniden yükle" : "Belge yükle"}</button>`}</div></div>
+  <div class="dashboard-page-head"><div><h2>Kontrol raporu</h2><p>${escapeHtml(application?.document?.originalName || "Belge yüklenmedi")} · ${isFinal ? "Final doğrulamaları" : "Dosya kontrolü ve alan karşılaştırması"}</p></div><div class="page-head-actions">${application?.document?.originalName ? `<button class="dash-secondary" data-view-document="${escapeHtml(application._id)}">▤ Belgeyi görüntüle</button>` : ""}${isAdmin && application?._id ? `<button class="dash-secondary" data-edit-application="${escapeHtml(application._id)}">✎ Bilgileri düzenle</button>` : ""}${isAdmin && application?.document?.originalName ? `<button class="dash-secondary" data-download-report="${escapeHtml(application._id)}">↓ Raporu indir</button>` : ""}${isAdmin ? "" : `<button class="dash-secondary" data-nav="manual">Bilgileri düzenle</button>`}${isAdmin ? reviewActionsTemplate(application) : `<button class="dash-primary" data-open-upload>⇧ ${application?.document ? "Yeniden yükle" : "Belge yükle"}</button>`}</div></div>
   ${review ? `<div class="locked-note review-note"><span>✓</span> Yönetici belgeyi gözle inceleyip onayladı (${new Date(review.reviewedAt).toLocaleString("tr-TR")}): ${escapeHtml(review.note)}</div>` : ""}
   <article class="panel-card"><div class="validation-summary"><div class="score-large ${scoreTone}" style="--score:${score ?? 0}%" role="img" aria-label="${score === null ? "Skor henüz hesaplanmadı" : `Skor yüzde ${score}`}"><span><strong>${score ?? "—"}</strong>${score === null ? "" : "<small>%</small>"}</span></div><div><div class="panel-card-head"><div><h3>${isFinal ? "Belge hazırlık skoru" : "Dosya uygunluğu"}</h3><p>${escapeHtml(scoreCaption)} ${isFinal ? (application?.readiness ? "Belge teslime hazır." : "Eksik ve uyuşmayan alanları düzelttikten sonra yeniden analiz et.") : "Dosya kontrolleri sonucu belirler; alan farkları bilgi amaçlı raporlanır."}</p></div></div><div class="summary-counts"><div class="summary-count ok"><b>${success}</b><span>Başarılı</span></div><div class="summary-count warn"><b>${warning}</b><span>Uyarı</span></div><div class="summary-count error"><b>${error}</b><span>Hata</span></div></div></div></div></article>
   <article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Kontrol sonuçları</h3><p>Manuel bilgiler, belge alanları ve doğrulama kuralları</p></div><span class="status-badge ${application?.readiness || fileAccepted ? "complete" : "error"}">${badge}</span></div><div class="results-list">${rows.map(item => { const css = item.status === "success" ? "ok" : item.status === "warning" ? "warn" : "error"; return `<div class="result-row ${css}"><i>${css === "ok" ? "✓" : "!"}</i><div><b>${escapeHtml(item.title)}</b><span>${escapeHtml(item.message)}</span></div><em>${css === "ok" ? "Başarılı" : css === "warn" ? "Bilgi" : "Düzelt"}</em></div>`; }).join("")}</div></article>
+  ${comparisonTableTemplate(application)}
   ${uploadedDocumentCardTemplate(application)}`;
 };
+
+const comparisonStatusView = {
+  match: ["complete", "Eşleşiyor"], similar: ["review", "Yakın eşleşme"], mismatch: ["error", "Uyuşmuyor"],
+  "missing-document": ["error", "Belgede okunamadı"], "missing-manual": ["error", "Formda boş"], "missing-both": ["uploaded", "İkisi de boş"],
+};
+
+function comparisonTableTemplate(application) {
+  const items = application?.comparisonReport || [];
+  if (!items.length) return "";
+  const counts = items.reduce((output, item) => ({ ...output, [item.status]: (output[item.status] || 0) + 1 }), {});
+  const summary = [["match", "eşleşen"], ["similar", "yakın"], ["mismatch", "uyuşmayan"], ["missing-document", "belgede okunamayan"]].filter(([key]) => counts[key]).map(([key, label]) => `${counts[key]} ${label}`).join(" · ");
+  const rows = items.map(item => {
+    const [css, label] = comparisonStatusView[item.status] || ["uploaded", item.status];
+    return `<tr><td><b>${escapeHtml(item.label)}</b></td><td>${escapeHtml(displayValue(comparisonText(item.manual)))}</td><td>${escapeHtml(displayValue(comparisonText(item.extracted)))}</td><td><span class="status-badge ${css}">${label}</span></td></tr>`;
+  }).join("");
+  return `<article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Alan alan OCR sonuçları</h3><p>Bilgi formuna girilen değer ile belgeden okunan değer · ${escapeHtml(summary)}</p></div></div><div class="data-table-wrap"><table class="data-table comparison-table"><thead><tr><th>Alan</th><th>Bilgi formu</th><th>Belgeden okunan</th><th>Durum</th></tr></thead><tbody>${rows}</tbody></table></div></article>`;
+}
+
+function comparisonText(value) {
+  if (value && typeof value === "object") return value.fullText || Object.values(value).filter(Boolean).join(" ");
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) return value.slice(0, 10).split("-").reverse().join(".");
+  return value;
+}
+
+function googleFormStatusText(form) {
+  if (!form?.url) return "Bağlantı girilmedi";
+  if (form.submittedAt) return `Yanıt gönderildi · ${new Date(form.submittedAt).toLocaleString("tr-TR")}`;
+  if (form.lastError) return `Gönderilemedi: ${form.lastError}`;
+  return `Kayıtlı · ${form.mapping?.length || 0} soru eşleşti · tamamlanınca gönderilecek`;
+}
 
 function displayValue(value) {
   if (typeof value === "boolean") return value ? "Evet" : "Hayır";
@@ -311,6 +356,7 @@ function uploadedDocumentCardTemplate(application) {
     ["Yüklenme", application.updatedAt ? new Date(application.updatedAt).toLocaleString("tr-TR") : "—"],
     ["Okuma yöntemi", `${methods[meta.method] || meta.method || "—"}${Number.isFinite(meta.confidence) ? ` · OCR güveni %${Math.round(meta.confidence)}` : ""}`],
     ["SHA-256", file.sha256 ? `${file.sha256.slice(0, 16)}…` : "—"],
+    ["Google Form", googleFormStatusText(application.googleForm)],
     ...(meta.referenceCorrections?.length ? [["Liste düzeltmeleri", meta.referenceCorrections.map(item => `${item.original} → ${item.corrected} (%${Math.round(item.score * 100)})`).join("; ")]] : []),
   ];
   return `<article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Yüklenen belge</h3><p>Sisteme yüklenen orijinal dosya</p></div><div class="page-head-actions"><button class="dash-secondary" data-download-document="${escapeHtml(application._id)}">↓ İndir</button><button class="dash-primary" data-view-document="${escapeHtml(application._id)}">▤ Görüntüle</button></div></div><div class="info-list">${details.map(([label, value]) => `<div class="info-item"><i>•</i><div><b>${escapeHtml(label)}</b><span>${escapeHtml(value)}</span></div></div>`).join("")}</div></article>`;
@@ -418,7 +464,7 @@ const applicationsTemplate = (completed = false) => `
   <div class="dashboard-page-head"><div><h2>${completed ? "Tamamlanan başvurular" : "Tüm başvurular"}</h2><p>${completed ? "Onaylanan ve öğrenci düzenlemesine kapatılan Ek-16 kayıtları." : "Başvuruları gerçek zamanlı filtreleyin; evrak ve doğrulama sonuçlarını inceleyin."}</p></div><div class="page-head-actions">${completed ? `<button class="dash-primary" data-nav="ek17">＋ Ek-17 oluştur</button>` : `<button class="dash-secondary" data-export-applications>↓ Listeyi dışa aktar</button>`}</div></div>
   <article class="panel-card">
     ${completed ? `<div class="locked-note"><span>▣</span> Tamamlanan belgeler öğrenci tarafından değiştirilemez; yönetim işlemleri bu panelden yürütülür.</div>` : ""}
-    <div class="table-toolbar"><div class="filter-row"><select class="filter-select" data-application-filter="status" ${completed ? "disabled" : ""}><option value="">Tüm durumlar</option><option value="completed" ${completed ? "selected" : ""}>Tamamlandı</option><option value="approved">Onaylandı</option><option value="reviewing">İnceleniyor</option><option value="error">Eksik / hatalı</option><option value="uploaded">Yüklendi</option><option value="draft">Taslak</option></select><input class="filter-select" data-application-filter="department" placeholder="Bölüm"><input class="filter-select" data-application-filter="from" type="date" aria-label="Başlangıç tarihi"><input class="filter-select" data-application-filter="to" type="date" aria-label="Bitiş tarihi"></div><input class="table-search" data-application-filter="search" type="search" placeholder="Ad veya öğrenci no ara..."></div>
+    <div class="table-toolbar"><div class="filter-row"><select class="filter-select" data-application-filter="status" ${completed ? "disabled" : ""}><option value="">Tüm durumlar</option><option value="completed" ${completed ? "selected" : ""}>Tamamlandı</option><option value="approved">Onaylandı</option><option value="reviewing">İnceleniyor</option><option value="error">Eksik / hatalı</option><option value="uploaded">Yüklendi</option><option value="draft">Taslak</option></select><input class="filter-select" data-application-filter="department" placeholder="Bölüm"><input class="filter-select" data-application-filter="from" type="date" aria-label="Başlangıç tarihi"><input class="filter-select" data-application-filter="to" type="date" aria-label="Bitiş tarihi"><input class="filter-select" data-application-filter="academicYear" placeholder="Öğretim yılı"><select class="filter-select" data-application-filter="readiness"><option value="">Hazırlık durumu</option><option value="1">Teslime hazır</option><option value="0">Hazır değil</option></select><select class="filter-select" data-application-filter="method"><option value="">Tüm okuma yöntemleri</option><option value="vision">Google Cloud Vision</option><option value="tesseract">Tesseract</option><option value="text">Belge metni</option></select></div><input class="table-search" data-application-filter="search" type="search" placeholder="Ad veya öğrenci no ara..."></div>
     ${applicationsTable(false, completed)}
     <div class="pagination" id="applications-pagination"></div>
   </article>`;
@@ -457,16 +503,24 @@ function datasetRecordsTemplate() {
     : batch.items.map(record => {
       const file = record.sourceFile || {};
       const source = file.originalName ? `${file.originalName}${file.size ? ` · ${formatFileSize(file.size)}` : ""}` : "Kaynak dosya bilgisi yok";
-      const action = file.stored ? `<button class="row-action-text neutral" data-view-dataset-file="${escapeHtml(record._id)}">▤ Belgeyi görüntüle</button>` : "";
-      return `<div class="activity-item"><i>${file.stored ? "▤" : "≡"}</i><div><b>${escapeHtml(record.name || "İsimsiz")} · ${escapeHtml(record.studentNo || "—")}</b><span>${escapeHtml([record.department, record.academicYear].filter(Boolean).join(" · ") || "—")} · ${escapeHtml(source)}</span></div>${action}</div>`;
+      return datasetRecordItem(record, source);
     }).join("") || `<div class="locked-note"><span>i</span> Bu aktarımda kayıt yok.</div>`;
   return `<article class="panel-card" style="margin-top:18px" id="dataset-records"><div class="panel-card-head"><div><h3>Aktarım kayıtları</h3><p>${escapeHtml(batch.batch)}${batch.items ? ` · ${batch.items.length} öğrenci` : ""}</p></div><button class="row-action-text neutral" data-close-dataset-records>Kapat</button></div><div class="activity-list">${body}</div></article>`;
 }
 
+function datasetRecordItem(record, source) {
+  state.recordCache.set(String(record._id), record);
+  const file = record.sourceFile || {};
+  const view = file.stored ? `<button class="row-action-text neutral" data-view-dataset-file="${escapeHtml(record._id)}">▤ Belge</button>` : "";
+  return `<div class="activity-item"><i>${file.stored ? "▤" : "≡"}</i><div><b>${escapeHtml(record.name || "İsimsiz")} · ${escapeHtml(record.studentNo || "—")}</b><span>${escapeHtml([record.department, record.academicYear].filter(Boolean).join(" · ") || "—")} · ${escapeHtml(source)}</span></div><div class="row-actions">${view}<button class="row-action-text neutral" data-edit-record="${escapeHtml(record._id)}">✎ Düzenle</button><button class="row-action-text" data-delete-record="${escapeHtml(record._id)}">Sil</button></div></div>`;
+}
+
+const datasetSearchTemplate = () => `<article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Öğrenci kayıtları</h3><p>Kayıt ara, OCR'ın yanlış okuduğu alanları düzelt veya tek öğrenci ekle</p></div><button class="dash-primary" data-add-record>＋ Öğrenci ekle</button></div><input class="table-search" data-record-search type="search" placeholder="Ad veya öğrenci no ara..." style="width:100%;margin-bottom:12px"><div class="activity-list" id="record-search-results"><div class="locked-note"><span>…</span> Kayıtlar getiriliyor.</div></div></article>`;
+
 const datasetTemplate = () => `
   <div class="dashboard-page-head"><div><h2>Test veri seti</h2><p>Öğrenci kayıtlarını sisteme aktarmak için Excel/CSV dosyası veya EK-16 belgeleri (PDF, Word, JPEG, PNG) yükle.</p></div><div class="page-head-actions"><a class="dash-secondary" href="../sample-data/students.csv" download>↓ Örnek şablon</a></div></div>
   <div class="dashboard-grid">
-    <div><article class="panel-card"><div class="panel-card-head"><div><h3>Veri seti yükle</h3><p>.xlsx, .csv, .pdf, .docx, .jpg veya .png · tek seferde en fazla 20 dosya · dosya başına en fazla 10 MB</p></div></div><div class="dataset-drop${state.datasetUploading ? " busy" : ""}"><div><div class="dataset-icon">${state.datasetUploading ? "…" : "⇧"}</div><h3>${state.datasetUploading ? "Dosyalar analiz ediliyor" : "Öğrenci veri dosyalarını seç"}</h3><p>${state.datasetUploading ? "Taranmış belgelerde OCR çalıştığı için bu işlem birkaç dakika sürebilir." : "Dosyaları buraya sürükle veya bilgisayarından seç. Birden fazla EK-16 belgesi seçebilirsin."}</p><input id="dataset-input" type="file" accept=".xlsx,.csv,.pdf,.doc,.docx,.jpg,.jpeg,.png" multiple hidden><button data-dataset-upload${state.datasetUploading ? " disabled" : ""}>${state.datasetUploading ? "Analiz ediliyor…" : "Dosya seç"}</button></div></div>${datasetImportResultTemplate()}</article>${datasetRecordsTemplate()}</div>
+    <div><article class="panel-card"><div class="panel-card-head"><div><h3>Veri seti yükle</h3><p>.xlsx, .csv, .pdf, .docx, .jpg veya .png · tek seferde en fazla 20 dosya · dosya başına en fazla 10 MB</p></div></div><div class="dataset-drop${state.datasetUploading ? " busy" : ""}"><div><div class="dataset-icon">${state.datasetUploading ? "…" : "⇧"}</div><h3>${state.datasetUploading ? "Dosyalar analiz ediliyor" : "Öğrenci veri dosyalarını seç"}</h3><p>${state.datasetUploading ? "Taranmış belgelerde OCR çalıştığı için bu işlem birkaç dakika sürebilir." : "Dosyaları buraya sürükle veya bilgisayarından seç. Birden fazla EK-16 belgesi seçebilirsin."}</p><input id="dataset-input" type="file" accept=".xlsx,.csv,.pdf,.doc,.docx,.jpg,.jpeg,.png" multiple hidden><button data-dataset-upload${state.datasetUploading ? " disabled" : ""}>${state.datasetUploading ? "Analiz ediliyor…" : "Dosya seç"}</button></div></div>${datasetImportResultTemplate()}</article>${datasetSearchTemplate()}${datasetRecordsTemplate()}</div>
     <div><article class="panel-card"><div class="panel-card-head"><div><h3>Aktarım geçmişi</h3><p>Son 20 veri seti yüklemesi</p></div></div><div class="activity-list" id="dataset-history"><div class="activity-item"><i>…</i><div><b>Yükleniyor</b><span>Aktarım kayıtları getiriliyor.</span></div></div></div></article><article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Zorunlu sütunlar</h3><p>Dosyada bulunması gereken alanlar</p></div></div><div class="info-list"><div class="info-item"><i>1</i><div><b>Kimlik</b><span>Ad soyad, kimlik no, uyruk, öğrenci no, doğum tarihi.</span></div></div><div class="info-item"><i>2</i><div><b>Akademik bilgi</b><span>Bölüm, teslim yılı ve önceki staj gün sayısı.</span></div></div><div class="info-item"><i>3</i><div><b>İletişim</b><span>Adres, e-posta, telefon ve sağlık yardımı statüsü.</span></div></div><div class="info-item"><i>4</i><div><b>EK-16 yüklemesi</b><span>Her PDF, Word veya görüntü dosyası bir öğrencinin EK-16 formu olmalı. Öğrenci no ve ad soyad okunamayan dosyalar atlanır; eksik alanlar raporda gösterilir.</span></div></div></div></article></div>
   </div>`;
 
@@ -511,7 +565,7 @@ function renderDashboardPage(page = "overview") {
   const content = document.querySelector("#dashboard-content");
   const templates = state.role === "student"
     ? { overview: studentOverviewTemplate, manual: manualFormTemplate, upload: studentUploadTemplate, report: reportTemplate, schedule: scheduleTemplate, form: formTemplate, profile: () => profileTemplate("student") }
-    : { overview: adminOverviewTemplate, applications: () => applicationsTemplate(false), completed: () => applicationsTemplate(true), dataset: datasetTemplate, reports: reportsAdminTemplate, report: reportTemplate, manual: manualFormTemplate, ek17: ek17Template, profile: () => profileTemplate("admin") };
+    : { overview: adminOverviewTemplate, applications: () => applicationsTemplate(false), completed: () => applicationsTemplate(true), dataset: datasetTemplate, users: usersTemplate, audit: auditTemplate, reports: reportsAdminTemplate, report: reportTemplate, manual: manualFormTemplate, ek17: ek17Template, profile: () => profileTemplate("admin") };
   const renderer = templates[page] || templates.overview;
   content.innerHTML = renderer();
   document.querySelector("#dashboard-title").textContent = pageTitles[page] || "Genel Bakış";
@@ -586,6 +640,9 @@ async function hydrateDashboardPage(page) {
       const response = await window.EvraqaApi.datasetHistory();
       document.querySelector("#dataset-history").innerHTML = response.data.map(item => `<div class="activity-item"><i>✓</i><div><b>${item.rowCount} öğrenci kaydı</b><span>${new Date(item.importedAt).toLocaleString("tr-TR")} · ${escapeHtml(item._id)}</span></div><div class="row-actions"><button class="row-action-text neutral" data-dataset-records="${escapeHtml(item._id)}">Kayıtlar</button><button class="row-action-text" data-delete-dataset="${escapeHtml(item._id)}">Sil</button></div></div>`).join("") || `<div class="locked-note"><span>i</span> Henüz veri seti aktarılmadı.</div>`;
     }
+    if (state.role === "admin" && page === "dataset") await loadRecordSearch();
+    if (state.role === "admin" && page === "users") await loadUsers();
+    if (state.role === "admin" && page === "audit") await loadAuditLogs();
     if (state.role === "admin" && page === "ek17") {
       state.adminApplications = await loadAllCompleted();
       if (state.page === "ek17") document.querySelector("#dashboard-content").innerHTML = ek17Template();
@@ -652,7 +709,7 @@ function adminApplicationRow(application) {
   const initials = name.split(/\s+/).slice(0,2).map(part => part[0]).join("").toUpperCase();
   const classes = { completed: "complete", reviewing: "review", error: "error", uploaded: "uploaded", approved: "complete", draft: "uploaded" };
   const labels = { completed: "Tamamlandı", reviewing: "İnceleniyor", error: "Eksik", uploaded: "Yüklendi", approved: "Onaylandı", draft: "Taslak" };
-  return `<tr><td><div class="student-cell"><i>${escapeHtml(initials)}</i><div><b>${escapeHtml(name)}</b><span>${escapeHtml(no)}</span></div></div></td><td>${escapeHtml(application.manualData?.student?.department || student.department || "—")}</td><td>${new Date(application.createdAt).toLocaleDateString("tr-TR")}</td><td><span class="status-badge ${classes[application.status] || "uploaded"}">${labels[application.status] || application.status}</span></td><td><div class="row-actions"><button data-admin-open="${application._id}" title="İncele">⌕</button>${application.document?.originalName ? `<button data-view-document="${application._id}" title="Belgeyi görüntüle">▤</button>` : ""}${application.status === "completed" ? `<button data-download-ek17="${application._id}" title="Ek-17 indir">＋</button>` : `<button data-complete="${application._id}" title="Tamamla">✓</button>`}<button data-delete-application="${application._id}" title="Sil">×</button></div></td></tr>`;
+  return `<tr><td><div class="student-cell"><i>${escapeHtml(initials)}</i><div><b>${escapeHtml(name)}</b><span>${escapeHtml(no)}</span></div></div></td><td>${escapeHtml(application.manualData?.student?.department || student.department || "—")}</td><td>${new Date(application.createdAt).toLocaleDateString("tr-TR")}</td><td><span class="status-badge ${classes[application.status] || "uploaded"}">${labels[application.status] || application.status}</span></td><td><div class="row-actions"><button data-admin-open="${application._id}" title="İncele">⌕</button><button data-edit-application="${application._id}" title="Düzenle">✎</button>${application.document?.originalName ? `<button data-view-document="${application._id}" title="Belgeyi görüntüle">▤</button>` : ""}${application.status === "completed" ? `<button data-download-ek17="${application._id}" title="Ek-17 indir">＋</button>` : `<button data-complete="${application._id}" title="Tamamla">✓</button>`}<button data-delete-application="${application._id}" title="Sil">×</button></div></td></tr>`;
 }
 
 function openLogin(role = "student") {
@@ -1245,6 +1302,11 @@ document.addEventListener("submit", async event => {
       ? await window.EvraqaApi.updateManual(state.application._id, manualData)
       : await window.EvraqaApi.createApplication({ manualData, stage: "midterm" });
     state.application = response.data;
+    if (state.role === "admin") {
+      showToast("Başvuru güncellendi ve yeniden doğrulandı.");
+      renderDashboardPage("report");
+      return;
+    }
     showToast("Ek-16 bilgileri başarıyla kaydedildi.");
     renderDashboardPage("upload");
   } catch (error) { showToast(error.message, "!"); }
@@ -1358,7 +1420,29 @@ document.querySelector("#register-password-confirm").addEventListener("input", e
   label.textContent = matches ? "Şifreler eşleşiyor." : "Şifreler aynı olmalıdır.";
   label.className = matches ? "password-match-success" : event.target.value ? "password-match-error" : "";
 });
-document.querySelector("#logout-button").addEventListener("click", logout);
+function closeAccountMenus(except = null) {
+  document.querySelectorAll(".account-menu").forEach(menu => {
+    if (menu === except) return;
+    menu.hidden = true;
+    menu.parentElement.querySelector("[data-account-menu]")?.setAttribute("aria-expanded", "false");
+  });
+}
+
+document.addEventListener("click", event => {
+  const toggle = event.target.closest("[data-account-menu]");
+  if (toggle) {
+    const menu = toggle.parentElement.querySelector(".account-menu");
+    closeAccountMenus(menu);
+    menu.hidden = !menu.hidden;
+    toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) menu.querySelector("button")?.focus();
+    return;
+  }
+  if (event.target.closest("[data-logout]")) { closeAccountMenus(); logout(); return; }
+  if (!event.target.closest(".account-menu")) closeAccountMenus();
+  else if (event.target.closest("[data-nav]")) closeAccountMenus();
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape") closeAccountMenus(); });
 document.querySelector("#dashboard-menu").addEventListener("click", () => document.querySelector("#app-sidebar").classList.add("open"));
 document.querySelector("#sidebar-close").addEventListener("click", () => document.querySelector("#app-sidebar").classList.remove("open"));
 
@@ -1429,4 +1513,200 @@ window.addEventListener("evraqa:unauthorized", event => {
   marketingSite.hidden = false;
   openLogin("student");
   showToast(event.detail?.message || "Bu işlem için yeniden giriş yapmanız gerekiyor.", "!");
+});
+
+
+const userRoleLabels = { student: "Öğrenci", admin: "Yönetici" };
+
+const usersTemplate = () => `
+  <div class="dashboard-page-head"><div><h2>Öğrenciler ve hesaplar</h2><p>Kayıtlı kullanıcılar, başvuru sayıları ve giriş kilitleri. 5 hatalı denemede kilitlenen hesabı buradan açabilirsin.</p></div></div>
+  <article class="panel-card">
+    <div class="table-toolbar"><div class="filter-row"><select class="filter-select" data-user-filter="role"><option value="">Tüm roller</option><option value="student">Öğrenci</option><option value="admin">Yönetici</option></select><select class="filter-select" data-user-filter="locked"><option value="">Tüm hesaplar</option><option value="1">Sadece kilitli</option></select></div><input class="table-search" data-user-filter="search" type="search" placeholder="Ad, e-posta veya öğrenci no ara..."></div>
+    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Kullanıcı</th><th>Rol</th><th>Başvuru</th><th>Hatalı deneme</th><th>Durum</th><th></th></tr></thead><tbody id="users-body"><tr><td colspan="6">Yükleniyor…</td></tr></tbody></table></div>
+    <div class="pagination" id="users-pagination"></div>
+  </article>`;
+
+function filterParams(attribute, page) {
+  const params = new URLSearchParams();
+  document.querySelectorAll(`[${attribute}]`).forEach(input => { if (input.value) params.set(input.getAttribute(attribute), input.value.trim()); });
+  params.set("page", page);
+  return params.toString();
+}
+
+function pagerTemplate(pagination, attribute) {
+  return `<span>${pagination.total} kayıt · sayfa ${pagination.page} / ${pagination.pages}</span><div><button class="dash-secondary" ${attribute}="${pagination.page - 1}" ${pagination.page <= 1 ? "disabled" : ""}>← Önceki</button><button class="dash-secondary" ${attribute}="${pagination.page + 1}" ${pagination.page >= pagination.pages ? "disabled" : ""}>Sonraki →</button></div>`;
+}
+
+async function loadUsers(page = 1) {
+  const response = await window.EvraqaApi.adminUsers(filterParams("data-user-filter", page));
+  const body = document.querySelector("#users-body");
+  if (!body) return;
+  body.innerHTML = response.data.items.map(user => {
+    const contact = [user.email, user.studentNo].filter(Boolean).join(" · ");
+    const status = user.isLocked
+      ? `<span class="status-badge error">Kilitli · ${new Date(user.lockUntil).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}'e kadar</span>`
+      : `<span class="status-badge complete">Aktif</span>`;
+    const action = user.isLocked || user.loginAttempts ? `<button class="row-action-text neutral" data-unlock-user="${escapeHtml(user._id)}">${user.isLocked ? "Kilidi aç" : "Denemeleri sıfırla"}</button>` : "";
+    return `<tr><td><b>${escapeHtml(user.name)}</b><br><span>${escapeHtml(contact)}</span></td><td>${userRoleLabels[user.role] || user.role}</td><td>${user.applications}${user.completedApplications ? ` (${user.completedApplications} tamamlandı)` : ""}</td><td>${user.loginAttempts || 0} / 5</td><td>${status}</td><td>${action}</td></tr>`;
+  }).join("") || `<tr><td colspan="6">Filtrelerle eşleşen kullanıcı yok.</td></tr>`;
+  document.querySelector("#users-pagination").innerHTML = pagerTemplate(response.data.pagination, "data-users-page");
+}
+
+const auditActionLabels = {
+  AUTH_LOGIN: "Giriş", AUTH_LOGIN_FAILED: "Başarısız giriş", AUTH_ACCOUNT_LOCKED: "Hesap kilitlendi", AUTH_LOGOUT: "Çıkış", AUTH_REGISTER: "Kayıt",
+  ADMIN_USER_UNLOCKED: "Kilit açıldı", ADMIN_APPLICATION_UPDATED: "Başvuru güncellendi", ADMIN_APPLICATION_DELETED: "Başvuru silindi",
+  APPLICATION_COMPLETED: "Başvuru tamamlandı", MANUAL_DATA_UPDATED: "Bilgi formu güncellendi", DATASET_RECORD_CREATED: "Veri seti kaydı eklendi",
+  DATASET_RECORD_UPDATED: "Veri seti kaydı düzenlendi", DATASET_RECORD_DELETED: "Veri seti kaydı silindi", DATASET_BATCH_DELETED: "Veri seti aktarımı silindi",
+};
+
+const auditTemplate = () => `
+  <div class="dashboard-page-head"><div><h2>Giriş ve işlem kayıtları</h2><p>Başarısız giriş denemeleri, hesap kilitlenmeleri ve yönetici işlemleri. Kayıtlar MongoDB'deki denetim günlüğünden gelir.</p></div></div>
+  <article class="panel-card">
+    <div class="table-toolbar"><div class="filter-row"><select class="filter-select" data-audit-filter="success"><option value="">Tüm sonuçlar</option><option value="0">Sadece başarısız</option><option value="1">Sadece başarılı</option></select><select class="filter-select" data-audit-filter="action" id="audit-action-filter"><option value="">Tüm işlemler</option></select></div></div>
+    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Zaman</th><th>İşlem</th><th>Kullanıcı</th><th>Ayrıntı</th><th>IP</th></tr></thead><tbody id="audit-body"><tr><td colspan="5">Yükleniyor…</td></tr></tbody></table></div>
+    <div class="pagination" id="audit-pagination"></div>
+  </article>`;
+
+async function loadAuditLogs(page = 1) {
+  const response = await window.EvraqaApi.auditLogs(filterParams("data-audit-filter", page));
+  const select = document.querySelector("#audit-action-filter");
+  if (select && select.options.length <= 1) select.innerHTML += response.data.actions.map(action => `<option value="${escapeHtml(action)}">${escapeHtml(auditActionLabels[action] || action)}</option>`).join("");
+  const body = document.querySelector("#audit-body");
+  if (!body) return;
+  body.innerHTML = response.data.items.map(item => {
+    const who = item.actor ? `${item.actor.name} · ${item.actor.email}` : item.metadata?.identifier || "—";
+    const detail = item.metadata?.reason || [item.entityType, item.metadata?.studentNo || item.metadata?.fileName || item.metadata?.email].filter(Boolean).join(" · ") || "—";
+    return `<tr><td>${new Date(item.createdAt).toLocaleString("tr-TR")}</td><td><span class="status-badge ${item.success ? "complete" : "error"}">${escapeHtml(auditActionLabels[item.action] || item.action)}</span></td><td>${escapeHtml(who)}</td><td>${escapeHtml(detail)}</td><td>${escapeHtml(item.ip || "—")}</td></tr>`;
+  }).join("") || `<tr><td colspan="5">Kayıt bulunamadı.</td></tr>`;
+  document.querySelector("#audit-pagination").innerHTML = pagerTemplate(response.data.pagination, "data-audit-page");
+}
+
+
+async function loadRecordSearch() {
+  const search = document.querySelector("[data-record-search]")?.value.trim() || "";
+  const response = await window.EvraqaApi.datasetRecordSearch(new URLSearchParams({ search, limit: 8 }).toString());
+  const list = document.querySelector("#record-search-results");
+  if (!list) return;
+  const total = response.data.pagination.total;
+  list.innerHTML = response.data.items.map(record => datasetRecordItem(record, record.sourceFile?.originalName || record.importBatch)).join("")
+    + (total > response.data.items.length ? `<div class="locked-note"><span>i</span> ${total} kayıttan ${response.data.items.length} tanesi gösteriliyor. Aramayı daraltabilirsin.</div>` : "")
+    || `<div class="locked-note"><span>i</span> ${search ? "Aramayla eşleşen kayıt yok." : "Henüz veri seti kaydı yok."}</div>`;
+}
+
+const recordFields = [
+  ["name", "Ad soyad", "text", true], ["studentNo", "Öğrenci no", "text", true], ["identityNo", "T.C. / yabancı kimlik no", "text"],
+  ["nationality", "Uyruk", "text"], ["birthDate", "Doğum tarihi", "date"], ["department", "Bölüm", "text"],
+  ["academicYear", "Öğretim yılı (örn. 2026-2027 Güz)", "text"], ["previousInternshipDays", "Önceki staj günü", "number"],
+  ["email", "E-posta", "email"], ["phone", "Telefon (+90 …)", "text"], ["healthStatus", "Sağlık yardım statüsü (1-6)", "number"],
+  ["address", "İkametgâh adresi", "text", false, true],
+];
+
+function recordInputValue(record, [name, , type]) {
+  const value = record?.[name];
+  if (value === undefined || value === null) return "";
+  if (type === "date") return String(value).slice(0, 10);
+  return value;
+}
+
+function openRecordDialog(record = null) {
+  document.querySelector("#record-dialog")?.remove();
+  const backdrop = document.createElement("div");
+  backdrop.className = "modal-backdrop";
+  backdrop.id = "record-dialog";
+  const fields = recordFields.map(field => {
+    const [name, label, type, required, wide] = field;
+    return `<label class="${wide ? "wide" : ""}">${escapeHtml(label)}<input class="form-control" name="${name}" type="${type}" ${type === "number" ? `min="${name === "healthStatus" ? 1 : 0}" ${name === "healthStatus" ? 'max="6"' : ""}` : ""} value="${escapeHtml(recordInputValue(record, field))}" ${required ? "required" : ""}></label>`;
+  }).join("");
+  backdrop.innerHTML = `<form class="action-modal record-dialog" role="dialog" aria-modal="true" aria-labelledby="record-dialog-title"><span class="modal-kicker">VERİ SETİ</span><h2 id="record-dialog-title">${record ? "Öğrenci kaydını düzenle" : "Öğrenci ekle"}</h2><p>${record ? "Kaydı düzelttiğinde bu öğrencinin tamamlanmamış başvuruları yeniden doğrulanır." : "Elle eklenen kayıt “elle-eklenen” aktarımında saklanır ve aynı öğrenci numaralı başvurular yeniden doğrulanır."}</p><div class="manual-fields">${fields}</div><p class="form-error" data-record-error hidden></p><div class="app-dialog-actions"><button type="button" class="dash-secondary" data-record-cancel>Vazgeç</button><button type="submit" class="dash-primary">${record ? "Kaydet" : "Ekle"}</button></div></form>`;
+  document.body.appendChild(backdrop);
+  const close = () => backdrop.remove();
+  backdrop.querySelector("[data-record-cancel]").addEventListener("click", close);
+  backdrop.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
+  backdrop.querySelector("form").addEventListener("submit", async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    const error = backdrop.querySelector("[data-record-error]");
+    const button = event.target.querySelector("button[type='submit']");
+    button.disabled = true;
+    try {
+      const response = record ? await window.EvraqaApi.updateDatasetRecord(record._id, data) : await window.EvraqaApi.createDatasetRecord(data);
+      close();
+      showToast(`${record ? "Kayıt güncellendi" : "Öğrenci eklendi"}${response.revalidated ? `, ${response.revalidated} başvuru yeniden doğrulandı` : ""}.`);
+      await refreshDatasetViews();
+    } catch (failure) {
+      error.hidden = false;
+      error.textContent = failure.message;
+      button.disabled = false;
+    }
+  });
+  backdrop.querySelector("input").focus();
+}
+
+async function refreshDatasetViews() {
+  if (state.page !== "dataset") return;
+  await loadRecordSearch();
+  if (state.datasetRecords?.batch) {
+    const response = await window.EvraqaApi.datasetRecords(state.datasetRecords.batch).catch(() => null);
+    state.datasetRecords = response ? { batch: state.datasetRecords.batch, items: response.data } : null;
+    const panel = document.querySelector("#dataset-records");
+    if (panel) panel.outerHTML = datasetRecordsTemplate() || "";
+  }
+  const history = await window.EvraqaApi.datasetHistory();
+  const target = document.querySelector("#dataset-history");
+  if (target) target.innerHTML = history.data.map(item => `<div class="activity-item"><i>✓</i><div><b>${item.rowCount} öğrenci kaydı</b><span>${new Date(item.importedAt).toLocaleString("tr-TR")} · ${escapeHtml(item._id)}</span></div><div class="row-actions"><button class="row-action-text neutral" data-dataset-records="${escapeHtml(item._id)}">Kayıtlar</button><button class="row-action-text" data-delete-dataset="${escapeHtml(item._id)}">Sil</button></div></div>`).join("") || `<div class="locked-note"><span>i</span> Henüz veri seti aktarılmadı.</div>`;
+}
+
+async function deleteDatasetRecordById(id) {
+  const record = state.recordCache.get(String(id));
+  const confirmed = await openDialog({ title: "Kayıt silinsin mi?", message: `${record?.name || "Bu öğrenci"} (${record?.studentNo || "—"}) veri setinden silinecek. Bu öğrencinin başvuruları yeniden doğrulanır.`, confirmText: "Sil", cancelText: "Vazgeç" });
+  if (!confirmed) return;
+  try {
+    await window.EvraqaApi.deleteDatasetRecord(id);
+    showToast("Veri seti kaydı silindi.");
+    await refreshDatasetViews();
+  } catch (error) { showToast(error.message, "!"); }
+}
+
+async function editAdminApplication(id) {
+  try {
+    const response = await window.EvraqaApi.getApplication(id);
+    state.application = response.data;
+    renderDashboardPage("manual");
+  } catch (error) { showToast(error.message, "!"); }
+}
+
+async function unlockUserAccount(id) {
+  try {
+    await window.EvraqaApi.unlockUser(id);
+    showToast("Hesabın kilidi açıldı.");
+    await loadUsers();
+  } catch (error) { showToast(error.message, "!"); }
+}
+
+let adminSearchTimer = null;
+
+document.addEventListener("click", event => {
+  const target = event.target.closest("[data-edit-application],[data-add-record],[data-edit-record],[data-delete-record],[data-unlock-user],[data-users-page],[data-audit-page]");
+  if (!target || state.role !== "admin") return;
+  if (target.dataset.editApplication) editAdminApplication(target.dataset.editApplication);
+  else if (target.hasAttribute("data-add-record")) openRecordDialog();
+  else if (target.dataset.editRecord) openRecordDialog(state.recordCache.get(target.dataset.editRecord));
+  else if (target.dataset.deleteRecord) deleteDatasetRecordById(target.dataset.deleteRecord);
+  else if (target.dataset.unlockUser) unlockUserAccount(target.dataset.unlockUser);
+  else if (target.dataset.usersPage) loadUsers(Number(target.dataset.usersPage)).catch(error => showToast(error.message, "!"));
+  else if (target.dataset.auditPage) loadAuditLogs(Number(target.dataset.auditPage)).catch(error => showToast(error.message, "!"));
+});
+
+document.addEventListener("change", event => {
+  if (event.target.matches("select[data-user-filter]")) loadUsers().catch(error => showToast(error.message, "!"));
+  if (event.target.matches("[data-audit-filter]")) loadAuditLogs().catch(error => showToast(error.message, "!"));
+});
+
+document.addEventListener("input", event => {
+  const isUserSearch = event.target.matches("[data-user-filter='search']");
+  const isRecordSearch = event.target.matches("[data-record-search]");
+  if (!isUserSearch && !isRecordSearch) return;
+  clearTimeout(adminSearchTimer);
+  adminSearchTimer = setTimeout(() => (isUserSearch ? loadUsers() : loadRecordSearch()).catch(error => showToast(error.message, "!")), 300);
 });
