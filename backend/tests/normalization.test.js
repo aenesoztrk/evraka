@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canonicalizePhone, normalizeManualPhones } from "../src/utils/normalization.js";
+import { canonicalizePhone, normalizeManualPhones, toComparable } from "../src/utils/normalization.js";
 
 test("Türkiye telefonlarını tek E.164 biçimine dönüştürür", () => {
   const variants = ["0532 123 45 67", "532-123-45-67", "+90 (532) 123 45 67", "+90 (0)532 123 45 67", "0090 532 123 45 67"];
@@ -23,4 +23,11 @@ test("manuel formdaki tüm telefonları normalize eder ve geçici ülke kodunu s
     company: { phone: "+4930123456" },
     employer: { phone: "+442079460958" },
   });
+});
+
+test("adres karşılaştırmasında noktalama çevresindeki boşluklar yok sayılır", () => {
+  const typed = toComparable("Yenikent Mah. Meşelik Sok. No:12 D:5 İzmit/Kocaeli", "student.address");
+  const read = toComparable("Yenikent Mah. Meşelik Sok. No: 12 D: 5 İzmit / Kocaeli", "student.address");
+  assert.equal(typed, read);
+  assert.notEqual(toComparable("Gebze / Kocaeli", "company.address"), toComparable("Darıca / Kocaeli", "company.address"));
 });

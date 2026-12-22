@@ -100,5 +100,6 @@ export function toComparable(value, path = "") {
   if (/(days|count|status)$/i.test(path)) return normalizeNumber(value);
   if (/(abroad|weekendwork|paid|signaturepresent|stamppresent|studentsigned|advisorsigned)$/i.test(path)) return normalizeBoolean(value);
   if (normalizedPath.includes("identityno")) return String(value ?? "").replace(/\D/g, "");
+  if (normalizedPath.includes("address")) return normalizeText(String(value ?? "").replace(/\s*([/,.:;|-])\s*/g, "$1"));
   return normalizeText(value);
 }
