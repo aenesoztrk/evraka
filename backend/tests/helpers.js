@@ -4,7 +4,7 @@ export function googleFormPage(questions, title = "Staj Evrakı Teslim Formu") {
   return `<html><form><input type="hidden" name="fbzx" value="-123"><input type="hidden" name="partialResponse" value="[null,&quot;-123&quot;]"><input type="hidden" name="submissionTimestamp" value="-1"></form><script>var FB_PUBLIC_LOAD_DATA_ = ${JSON.stringify(data)};</script></html>`;
 }
 
-export function mockGoogle(page, submit = () => new Response("ok", { status: 200 })) {
+export function mockGoogle(page, submit = () => new Response('<div class="vHW8K">Yanıtınız kaydedildi.</div>', { status: 200 })) {
   const original = globalThis.fetch;
   const requests = [];
   globalThis.fetch = async (url, options = {}) => {

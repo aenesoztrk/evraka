@@ -118,3 +118,12 @@ test("Ek-17 sütunlarındaki devam etmediği gün ve işletme adı-adresi forma 
   assert.equal(body.get("entry.1"), "0");
   assert.equal(body.get("entry.2"), "Örnek Yazılım A.Ş. - Kartepe / Kocaeli");
 });
+test("HTTP 200 ile geri dönen boş veya yeniden gösterilen formu tamamlanmış saymaz", async () => {
+  const page = googleFormPage([["Ad Soyad", 0, 11]]);
+  for (const html of ["", page, '<form action="/formResponse"></form>', '<html>Beklenmeyen sayfa</html>']) {
+    const google = mockGoogle(page, () => new Response(html));
+    try {
+      await assert.rejects(submitGoogleForm({ url, mapping: [{ entryId: "entry.11", path: "student.name" }] }, { manualData }), /doğrulanamadı/);
+    } finally { google.restore(); }
+  }
+});

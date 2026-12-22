@@ -17,6 +17,7 @@ export function signToken(user) {
   return jwt.sign(
     { sub: String(user._id), role: user.role, tokenVersion: user.tokenVersion },
     env.jwtSecret,
+    { expiresIn: "1h" },
   );
 }
 

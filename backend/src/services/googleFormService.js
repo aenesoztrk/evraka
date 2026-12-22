@@ -60,13 +60,13 @@ async function loadFormPage(value) {
   for (let step = 0; step < 6; step += 1) {
     const response = await googleFetch(url);
     if (!isRedirect(response.status)) {
-      if (response.status === 401 || response.status === 403) throw new AppError("Form giriş gerektiriyor. Form ayarlarından oturum açma ve “1 yanıtla sınırla” seçeneklerini kapatın.", 422);
+      if (response.status === 401 || response.status === 403) throw new AppError("Form yayımlanmamış veya giriş gerektiriyor. Katılımcı erişimini kontrol edin. Form ayarlarından oturum açma ve “1 yanıtla sınırla” seçeneklerini kapatın.", 422);
       if (response.status === 404) throw new AppError("Google Form bulunamadı. Bağlantıyı kontrol edin.", 422);
       if (!response.ok) throw new AppError(`Google Form erişim kontrolü başarısız (${response.status}).`, 422);
       return { url, html: await response.text() };
     }
     const next = new URL(response.headers.get("location") || "", url);
-    if (next.hostname === "accounts.google.com") throw new AppError("Form giriş gerektiriyor. Form ayarlarından oturum açma ve “1 yanıtla sınırla” seçeneklerini kapatın.", 422);
+    if (next.hostname === "accounts.google.com") throw new AppError("Form yayımlanmamış veya giriş gerektiriyor. Katılımcı erişimini kontrol edin. Form ayarlarından oturum açma ve “1 yanıtla sınırla” seçeneklerini kapatın.", 422);
     if (/\/closedform\/?$/.test(next.pathname)) throw new AppError("Bu Google Form artık yanıt kabul etmiyor.", 422);
     if (next.protocol !== "https:" || !formHosts.has(next.hostname)) throw new AppError("Bağlantı bir Google Form sayfasına yönlenmiyor.", 422);
     url = next.toString();
@@ -279,5 +279,11 @@ export async function submitGoogleForm(config, application) {
   if (response.status === 401 || response.status === 403) throw new AppError("Google Form yanıtı reddetti. Formun herkese açık olduğunu ve dosya yükleme sorusu içermediğini kontrol edin.", 502);
   if (response.status === 400) throw new AppError("Google Form yanıtı geçersiz buldu. Soru türlerini ve eşlemeyi kontrol edin.", 502);
   if (!response.ok) throw new AppError(`Google Form gönderimi başarısız (${response.status}).`, 502);
+  // Google can return a validation page with HTTP 200.
+  const html = await response.text();
+  const confirmation = /class=["'][^"']*\b(?:vHW8K|freebirdFormviewerViewResponseConfirmationMessage)\b|your response has been recorded|yanıtınız kaydedildi/i;
+  if (/<form\b[^>]*formResponse/i.test(html) || !confirmation.test(html)) {
+    throw new AppError("Google Form gönderimi doğrulanamadı. Yanıtları ve zorunlu alanları kontrol edin.", 502);
+  }
   return { submittedAt: new Date(), status: response.status };
 }

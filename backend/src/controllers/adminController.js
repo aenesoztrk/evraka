@@ -181,14 +181,20 @@ export async function completeApplication(request, response) {
   response.json({ success: true, data: application });
 }
 
+export function validateReviewNote(value) {
+  const note = typeof value === "string" ? value.trim() : "";
+  const length = Array.from(note).length;
+  if (length < 20 || length > 500) throw new AppError("İnceleme notu 20–500 karakter olmalıdır.", 422);
+  return note;
+}
+
 export async function approveApplication(request, response) {
   const application = await Application.findById(request.params.id);
   if (!application) throw new AppError("Başvuru bulunamadı.", 404);
   if (application.status === "completed") throw new AppError("Tamamlanan başvuru yeniden onaylanamaz.", 409);
   if (!application.document?.originalName || application.stage !== "final") throw new AppError("Yalnızca final analizinden geçen belgeler onaylanabilir.", 409);
-  const note = String(request.body?.note ?? "").trim();
-  if (note.length < 5) throw new AppError("İnceleme notu zorunludur (en az 5 karakter).", 422);
-  application.adminReview = { approved: true, note: note.slice(0, 500), reviewedAt: new Date(), reviewedBy: request.user._id };
+  const note = validateReviewNote(request.body?.note);
+  application.adminReview = { approved: true, note, reviewedAt: new Date(), reviewedBy: request.user._id };
   await refreshApplicationValidation(application);
   await application.save();
   await writeAudit(request, "APPLICATION_MANUALLY_APPROVED", { entityType: "Application", entityId: application._id, metadata: { note: application.adminReview.note } });

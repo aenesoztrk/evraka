@@ -979,7 +979,7 @@ async function approveAdminApplication(id) {
   const note = await askInput({
     title: "Belgeyi inceleyip onayla",
     message: "OCR’ın okuyamadığı el yazısı veya imza/kaşe alanlarını belgeden kontrol ettiysen onaylayabilirsin. Notun başvuru kaydında ve denetim günlüğünde saklanır.",
-    label: "İnceleme notu", placeholder: "Örn. El yazısı alanlar belgeden kontrol edildi, kaşe mevcut.", confirmText: "Onayla", minLength: 5,
+    label: "İnceleme notu (20–500 karakter)", placeholder: "Örn. El yazısı alanlar belgeden kontrol edildi, kaşe mevcut.", confirmText: "Onayla", minLength: 20, maxLength: 500,
   });
   if (!note) return;
   try {
@@ -1118,7 +1118,7 @@ function showToast(message, icon = "✓") {
   setTimeout(() => toast.remove(), 3150);
 }
 
-function openDialog({ title, message, confirmText = "Tamam", cancelText = "", label = "", placeholder = "", value = "", minLength = 0, kicker = "UYARI" }) {
+function openDialog({ title, message, confirmText = "Tamam", cancelText = "", label = "", placeholder = "", value = "", minLength = 0, maxLength = Infinity, kicker = "UYARI" }) {
   document.querySelector("#app-dialog")?.remove();
   const backdrop = document.createElement("div");
   backdrop.className = "modal-backdrop";
@@ -1128,7 +1128,21 @@ function openDialog({ title, message, confirmText = "Tamam", cancelText = "", la
   document.body.appendChild(backdrop);
   return new Promise(resolve => {
     const close = result => { backdrop.remove(); previousFocus?.focus?.(); resolve(result); };
-    backdrop.querySelector("form").addEventListener("submit", event => { event.preventDefault(); event.stopPropagation(); close(label ? event.target.elements.value.value.trim() : true); });
+    const field = backdrop.querySelector("input");
+    field?.addEventListener("input", () => field.setCustomValidity(""));
+    backdrop.querySelector("form").addEventListener("submit", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const result = field ? field.value.trim() : true;
+      if (field && (Array.from(result).length < minLength || Array.from(result).length > maxLength)) {
+        field.setCustomValidity(Number.isFinite(maxLength)
+          ? "Lütfen " + minLength + "–" + maxLength + " karakter girin."
+          : "En az " + minLength + " karakter girin.");
+        field.reportValidity();
+        return;
+      }
+      close(result);
+    });
     backdrop.querySelector("[data-dialog-cancel]")?.addEventListener("click", () => close(null));
     backdrop.addEventListener("keydown", event => { if (event.key === "Escape") close(null); });
     (backdrop.querySelector("input") || backdrop.querySelector("button[type='submit']")).focus();

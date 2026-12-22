@@ -59,8 +59,8 @@ async function analyzeLocatedRegions(buffer, layout) {
     approvalRegions: { studentInk, advisorInk, employerInk, employerSignatureInk },
     studentApprovalSignal: Boolean(layout.student) && studentInk > 0.01,
     advisorApprovalSignal: Boolean(layout.advisor) && advisorInk > 0.01,
-    employerSignatureSignal: Boolean(layout.employerSignatureText?.length) || employerSignatureInk > 0.004,
-    employerStampSignal: stampText || employerInk > 0.12,
+    employerSignatureSignal: employerSignatureInk > 0.004,
+    employerStampSignal: (stampText && employerInk - employerSignatureInk > 0.001) || employerInk > 0.12,
     employerStampText: layout.employerStampText,
   };
 }

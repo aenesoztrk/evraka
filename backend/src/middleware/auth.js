@@ -12,6 +12,7 @@ export const requireAuth = asyncHandler(async (request, _response, next) => {
   let payload;
   try {
     payload = jwt.verify(token, env.jwtSecret);
+    if (!Number.isFinite(payload.exp)) throw new Error("Missing token expiry");
   } catch {
     throw new AppError("Oturum süresi dolmuş veya token geçersiz.", 401);
   }
