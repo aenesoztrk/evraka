@@ -48,11 +48,7 @@ function parseCellValue(text, type) {
   if (type === "email") return transformValue(joinEmail(text.split("\n")), "email");
   if (type === "website") return transformValue(text.replace(/\s+/g, ""), type);
   if (type === "date") return transformValue(repairDigits(text).replace(/\s+/g, "").replace(/,/g, "."), "date");
-  if (type === "academicYear") {
-    // Handwritten separators sometimes disappear between the two year tokens.
-    return transformValue(repairDigits(text).replace(/\b(20\d{2})[\s–—-]+(20\d{2})\b/, "$1-$2"), type);
-  }
-  if (["number", "phone"].includes(type)) return transformValue(repairDigits(text), type);
+  if (["number", "phone", "academicYear"].includes(type)) return transformValue(repairDigits(text), type);
   return transformValue(text, type);
 }
 
@@ -134,16 +130,11 @@ function analyzeEmployerCell(page, cell, recognized, data) {
     || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
   const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
   const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 75 && /[\p{L}\d]{2}/u.test(word.text)));
-  // Vision can group a cursive signature and printed stamp into a single line.
-  // Keep unusually tall, uncertain strokes outside the printed-text mask.
-  const printed = readable.flatMap(line => {
-    const trusted = line.words.filter(w => w.confidence >= 75);
-    const height = Math.max(...trusted.map(w => w.bottom - w.top));
-    return line.words.some(w => w.confidence < 75 && w.bottom - w.top > height * 1.6)
-      ? line.words.filter(w => w.confidence >= 75 || w.bottom - w.top <= height * 1.6)
-      : [line];
-  });
-  const masks = [...labelWords, ...printed].map(grow);
+  // Estimate the printed text height without counting uncertain signature strokes.
+  const heights = readable.flatMap((line) => line.words).filter(word => word.confidence >= 75).map((word) => word.bottom - word.top).sort((first, second) => first - second);
+  const typicalHeight = heights[Math.floor(heights.length / 2)] || labelHeight;
+  const signatureLike = (word) => word.confidence < 75 && word.bottom - word.top > typicalHeight * 1.6;
+  const masks = [...labelWords, ...readable.flatMap((line) => (line.words?.length ? line.words.filter((word) => !signatureLike(word)) : [line]))].map(grow);
   const employerInk = inkRatio(page, cell, labelWords.map(grow));
   const employerSignatureInk = inkRatio(page, cell, masks);
   const hatching = hasRegularHatching(page, cell, masks);

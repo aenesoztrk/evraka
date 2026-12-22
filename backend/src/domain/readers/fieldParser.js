@@ -105,7 +105,12 @@ export function transformValue(value, type) {
   if (type === "studentNo") return cleaned.match(/\b\d{6,15}\b/)?.[0] || cleaned.replace(/\D/g, "");
   if (type === "number") return cleaned.replace(",", ".").match(/\d+(?:\.\d+)?/)?.[0] || "";
   if (type === "date") return cleaned.match(/\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{4})\b/)?.[0] || "";
-  if (type === "academicYear") return cleaned.match(/20\d{2}\s*[-/]\s*20\d{2}(?:\s+(?:güz|guz|bahar|yaz))?/i)?.[0] || "";
+  if (type === "academicYear") {
+    const match = cleaned.match(/(20\d{2})\s*[-/–—]?\s*(20\d{2})(?:\s+(güz|guz|bahar|yaz))?/i);
+    if (!match) return "";
+    if (/[-/–—]/.test(match[0])) return match[0];
+    return Number(match[2]) === Number(match[1]) + 1 ? `${match[1]}-${match[2]}${match[3] ? ` ${match[3]}` : ""}` : "";
+  }
   if (type === "email") return cleaned.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] || "";
   if (type === "phone") return cleaned.match(/(?:\+?\d{1,3}|0)?[\s().-]*\d{3}[\s().-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}/)?.[0] || "";
   if (type === "boolean") {
