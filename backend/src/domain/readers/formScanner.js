@@ -12,6 +12,7 @@ const whitelists = {
 const signatureInkPixels = 650;
 const approvalInkThreshold = 0.008;
 const minimumFieldCount = 12;
+const unreadInkPixels = 30;
 
 async function recognizeCell(worker, page, cell, { whitelist = "", mode = "6", scale = 2 } = {}) {
   const crop = await cropCell(page, cell, { scale });
@@ -28,7 +29,7 @@ async function recognizeCell(worker, page, cell, { whitelist = "", mode = "6", s
 
 const compactDigits = (text) => text.replace(/(\d)[ \t]+(?=\d)/g, "$1");
 
-const repairDigits = (text) => (/^[oO]$/.test(text.trim()) ? "0" : text.replace(/(?<=[\d./-])[oO]|[oO](?=[\d./-])/g, "0").replace(/(?<=\d)[lI|](?=[\d./-])/g, "1"));
+const repairDigits = (text) => (/^[oO○◯]$/.test(text.trim()) ? "0" : text.replace(/(?<=[\d./-])[oO○◯]|[oO○◯](?=[\d./-])/g, "0").replace(/(?<=\d)[lI|](?=[\d./-])/g, "1"));
 
 function joinEmail(lines) {
   const joined = lines.filter((line) => line.replace(/\D/g, "").length < 9 || line.includes("@")).join("").replace(/\s+/g, "");
@@ -121,7 +122,7 @@ function analyzeEmployerCell(page, cell, recognized, data) {
     || stampContents.some((text) => /\d{10}/.test(compactDigits(text)))
     || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
   const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
-  const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 55 && /[\p{L}\d]{2}/u.test(word.text)));
+  const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 75 && /[\p{L}\d]{2}/u.test(word.text)));
   const masks = [...(label ? label.words : []), ...readable].map(grow);
   const employerInk = inkRatio(page, cell, (label ? label.words : []).map(grow));
   const employerSignatureInk = inkRatio(page, cell, masks);
@@ -178,6 +179,61 @@ export function textLayerSource(page, { items, viewport }, getWorker) {
   };
 }
 
+function cellLines(words) {
+  const rows = [];
+  for (const word of [...words].sort((first, second) => (first.top + first.bottom) - (second.top + second.bottom))) {
+    const middle = (word.top + word.bottom) / 2;
+    const row = rows.find((item) => Math.abs(item.middle - middle) < Math.max(item.height, word.bottom - word.top) * 0.55);
+    if (row) row.words.push(word);
+    else rows.push({ middle, height: word.bottom - word.top, words: [word] });
+  }
+  return rows.map(({ words: items }) => {
+    const sorted = items.sort((first, second) => first.left - second.left);
+    const text = sorted.reduce((value, word, index) => value + (index && sorted[index - 1].space ? " " : "") + word.text, "");
+    return {
+      text, words: sorted,
+      left: Math.min(...sorted.map((word) => word.left)), right: Math.max(...sorted.map((word) => word.right)),
+      top: Math.min(...sorted.map((word) => word.top)), bottom: Math.max(...sorted.map((word) => word.bottom)),
+    };
+  });
+}
+
+export function wordSource(page, words, getWorker) {
+  const byCell = new Map();
+  for (const word of words) {
+    const x = (word.left + word.right) / 2;
+    const y = (word.top + word.bottom) / 2;
+    const cell = page.cells.find((item) => x >= item.left && x <= item.right && y >= item.top && y <= item.bottom);
+    if (cell) byCell.set(cell, [...(byCell.get(cell) || []), word]);
+  }
+  const cache = new Map();
+  const read = async (cell) => {
+    if (!cache.has(cell)) {
+      const cellWords = byCell.get(cell) || [];
+      const lines = cellLines(cellWords);
+      const confidence = cellWords.length ? cellWords.reduce((sum, word) => sum + word.confidence, 0) / cellWords.length : null;
+      cache.set(cell, { lines, text: lines.map((line) => line.text).join("\n"), confidence });
+    }
+    return cache.get(cell);
+  };
+  return {
+    read,
+    async readField(cell, spec) {
+      const { text, confidence } = await read(cell);
+      if (spec.type === "health") return { value: readCheckedBox(page, cell) ?? transformValue(text, "health") ?? "", confidence: null };
+      if (!text.trim() && getWorker && inkRatio(page, cell) * (cell.right - cell.left) * (cell.bottom - cell.top) > unreadInkPixels) {
+        return readField(await getWorker(), page, cell, spec);
+      }
+      if (spec.path === "student.emailPhone") {
+        const contact = parseEmailPhone(text);
+        return { text, confidence, contact, value: contact.email && contact.phone ? text : "" };
+      }
+      return { text, confidence, value: parseCellValue(text, spec.type) };
+    },
+    analyzeEmployer: async (cell, recognized, data) => analyzeEmployerCell(page, cell, recognized, data),
+  };
+}
+
 function joinTextLines(lines) {
   const rows = [];
   for (const line of [...lines].sort((first, second) => first.bottom - second.bottom)) {
@@ -207,7 +263,8 @@ export async function scanFormPage(source, page, state) {
       const result = isLabelColumn || row.length < 4 ? await read(cell) : null;
       if (!result) continue;
       const text = normalizeText(result.text);
-      if (/imza/.test(text) && /kase/.test(text)) { pending.push({ type: "employer", cell, result }); continue; }
+      const employerBox = state.section === "employer" && index >= 2 && !state.employerBoxFound && cell.bottom - cell.top > (row[0].bottom - row[0].top) * 2;
+      if ((/imza/.test(text) && /kase/.test(text)) || employerBox) { state.employerBoxFound = true; pending.push({ type: "employer", cell, result }); continue; }
       if (/imza/.test(text) || /belge uzerindeki/.test(text)) { pending.push({ type: cell.left < page.width * 0.4 ? "student" : "advisor", cell, result }); continue; }
       const spec = isLabelColumn && row[index + 1] ? findFieldSpec(result.text, state.section) : null;
       if (!spec) continue;

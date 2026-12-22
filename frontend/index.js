@@ -304,7 +304,7 @@ function uploadedDocumentCardTemplate(application) {
   const file = application?.document;
   if (!file?.originalName) return "";
   const meta = application.extractionMeta || {};
-  const methods = { "pdf-text": "PDF metni", "pdf-text-visual-approval": "PDF metni + görsel onay analizi", "pdf-tesseract-ocr": "PDF OCR", "tesseract-ocr": "Görsel OCR", "docx-table-parser": "Word belgesi", "legacy-doc-parser": "Eski Word belgesi" };
+  const methods = { "pdf-text": "PDF metni", "pdf-text-visual-approval": "PDF metni + görsel onay analizi", "pdf-tesseract-ocr": "PDF OCR (Tesseract)", "tesseract-ocr": "Görsel OCR (Tesseract)", "pdf-vision-ocr": "PDF OCR (Google Cloud Vision)", "vision-ocr": "Görsel OCR (Google Cloud Vision)", "docx-table-parser": "Word belgesi", "legacy-doc-parser": "Eski Word belgesi" };
   const details = [
     ["Dosya", file.originalName],
     ["Tür / boyut", `${file.mimeType || "—"} · ${formatFileSize(file.size)}`],
@@ -439,7 +439,7 @@ function datasetImportResultTemplate() {
     const view = datasetStatusView[file.status] || datasetStatusView.failed;
     const detail = [
       file.studentNo && file.name ? `${file.studentNo} · ${file.name}` : "",
-      file.type === "pdf" && file.method ? (file.method.includes("ocr") ? `OCR${file.confidence !== undefined ? ` · güven %${file.confidence}` : ""}` : "PDF metni") : "",
+      file.type === "document" && file.method ? (file.method.includes("ocr") ? `OCR${file.confidence !== undefined ? ` · güven %${file.confidence}` : ""}` : "Belge metni") : "",
       file.message || "",
     ].filter(Boolean).join(" · ");
     return `<div class="activity-item"><i class="${view.className}">${view.icon}</i><div><b>${escapeHtml(file.fileName)}</b><span>${escapeHtml(view.label)}${detail ? ` · ${escapeHtml(detail)}` : ""}</span></div></div>`;
@@ -463,10 +463,10 @@ function datasetRecordsTemplate() {
 }
 
 const datasetTemplate = () => `
-  <div class="dashboard-page-head"><div><h2>Test veri seti</h2><p>Öğrenci kayıtlarını sisteme aktarmak için Excel/CSV dosyası veya toplu EK-16 PDF'leri yükle.</p></div><div class="page-head-actions"><a class="dash-secondary" href="../sample-data/students.csv" download>↓ Örnek şablon</a></div></div>
+  <div class="dashboard-page-head"><div><h2>Test veri seti</h2><p>Öğrenci kayıtlarını sisteme aktarmak için Excel/CSV dosyası veya EK-16 belgeleri (PDF, Word, JPEG, PNG) yükle.</p></div><div class="page-head-actions"><a class="dash-secondary" href="../sample-data/students.csv" download>↓ Örnek şablon</a></div></div>
   <div class="dashboard-grid">
-    <div><article class="panel-card"><div class="panel-card-head"><div><h3>Veri seti yükle</h3><p>.xlsx, .csv veya .pdf · tek seferde en fazla 20 dosya · dosya başına en fazla 10 MB</p></div></div><div class="dataset-drop${state.datasetUploading ? " busy" : ""}"><div><div class="dataset-icon">${state.datasetUploading ? "…" : "⇧"}</div><h3>${state.datasetUploading ? "Dosyalar analiz ediliyor" : "Öğrenci veri dosyalarını seç"}</h3><p>${state.datasetUploading ? "Taranmış PDF'lerde OCR çalıştığı için bu işlem birkaç dakika sürebilir." : "Dosyaları buraya sürükle veya bilgisayarından seç. Birden fazla PDF seçebilirsin."}</p><input id="dataset-input" type="file" accept=".xlsx,.csv,.pdf" multiple hidden><button data-dataset-upload${state.datasetUploading ? " disabled" : ""}>${state.datasetUploading ? "Analiz ediliyor…" : "Dosya seç"}</button></div></div>${datasetImportResultTemplate()}</article>${datasetRecordsTemplate()}</div>
-    <div><article class="panel-card"><div class="panel-card-head"><div><h3>Aktarım geçmişi</h3><p>Son 20 veri seti yüklemesi</p></div></div><div class="activity-list" id="dataset-history"><div class="activity-item"><i>…</i><div><b>Yükleniyor</b><span>Aktarım kayıtları getiriliyor.</span></div></div></div></article><article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Zorunlu sütunlar</h3><p>Dosyada bulunması gereken alanlar</p></div></div><div class="info-list"><div class="info-item"><i>1</i><div><b>Kimlik</b><span>Ad soyad, kimlik no, uyruk, öğrenci no, doğum tarihi.</span></div></div><div class="info-item"><i>2</i><div><b>Akademik bilgi</b><span>Bölüm, teslim yılı ve önceki staj gün sayısı.</span></div></div><div class="info-item"><i>3</i><div><b>İletişim</b><span>Adres, e-posta, telefon ve sağlık yardımı statüsü.</span></div></div><div class="info-item"><i>4</i><div><b>PDF yüklemesi</b><span>Her PDF bir öğrencinin EK-16 formu olmalı. Öğrenci no ve ad soyad okunamayan dosyalar atlanır; eksik alanlar raporda gösterilir.</span></div></div></div></article></div>
+    <div><article class="panel-card"><div class="panel-card-head"><div><h3>Veri seti yükle</h3><p>.xlsx, .csv, .pdf, .docx, .jpg veya .png · tek seferde en fazla 20 dosya · dosya başına en fazla 10 MB</p></div></div><div class="dataset-drop${state.datasetUploading ? " busy" : ""}"><div><div class="dataset-icon">${state.datasetUploading ? "…" : "⇧"}</div><h3>${state.datasetUploading ? "Dosyalar analiz ediliyor" : "Öğrenci veri dosyalarını seç"}</h3><p>${state.datasetUploading ? "Taranmış belgelerde OCR çalıştığı için bu işlem birkaç dakika sürebilir." : "Dosyaları buraya sürükle veya bilgisayarından seç. Birden fazla EK-16 belgesi seçebilirsin."}</p><input id="dataset-input" type="file" accept=".xlsx,.csv,.pdf,.doc,.docx,.jpg,.jpeg,.png" multiple hidden><button data-dataset-upload${state.datasetUploading ? " disabled" : ""}>${state.datasetUploading ? "Analiz ediliyor…" : "Dosya seç"}</button></div></div>${datasetImportResultTemplate()}</article>${datasetRecordsTemplate()}</div>
+    <div><article class="panel-card"><div class="panel-card-head"><div><h3>Aktarım geçmişi</h3><p>Son 20 veri seti yüklemesi</p></div></div><div class="activity-list" id="dataset-history"><div class="activity-item"><i>…</i><div><b>Yükleniyor</b><span>Aktarım kayıtları getiriliyor.</span></div></div></div></article><article class="panel-card" style="margin-top:18px"><div class="panel-card-head"><div><h3>Zorunlu sütunlar</h3><p>Dosyada bulunması gereken alanlar</p></div></div><div class="info-list"><div class="info-item"><i>1</i><div><b>Kimlik</b><span>Ad soyad, kimlik no, uyruk, öğrenci no, doğum tarihi.</span></div></div><div class="info-item"><i>2</i><div><b>Akademik bilgi</b><span>Bölüm, teslim yılı ve önceki staj gün sayısı.</span></div></div><div class="info-item"><i>3</i><div><b>İletişim</b><span>Adres, e-posta, telefon ve sağlık yardımı statüsü.</span></div></div><div class="info-item"><i>4</i><div><b>EK-16 yüklemesi</b><span>Her PDF, Word veya görüntü dosyası bir öğrencinin EK-16 formu olmalı. Öğrenci no ve ad soyad okunamayan dosyalar atlanır; eksik alanlar raporda gösterilir.</span></div></div></div></article></div>
   </div>`;
 
 const reportsAdminTemplate = () => `
@@ -873,8 +873,8 @@ async function uploadDatasetFiles(fileList) {
   const files = [...(fileList || [])];
   if (!files.length || state.datasetUploading) return;
   if (files.length > 20) { showToast("Tek seferde en fazla 20 dosya yüklenebilir.", "!"); return; }
-  const unsupported = files.find(file => !/\.(xlsx|csv|pdf)$/i.test(file.name));
-  if (unsupported) { showToast(`${unsupported.name}: yalnızca .xlsx, .csv veya .pdf yüklenebilir.`, "!"); return; }
+  const unsupported = files.find(file => !/\.(xlsx|csv|pdf|docx?|jpe?g|png)$/i.test(file.name));
+  if (unsupported) { showToast(`${unsupported.name}: yalnızca .xlsx, .csv, .pdf, .doc/.docx, .jpg veya .png yüklenebilir.`, "!"); return; }
   state.datasetUploading = true;
   state.datasetImport = null;
   renderDashboardPage("dataset");

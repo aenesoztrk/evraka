@@ -3,7 +3,8 @@ import { BaseDocumentReader } from "./BaseDocumentReader.js";
 import { parsePlainText } from "./fieldParser.js";
 import { createOcrWorker } from "../../utils/ocr.js";
 import { stampTextDetected } from "./approvalLayout.js";
-import { createScanState, isReliableScan, ocrSource, scanFormPage } from "./formScanner.js";
+import { createScanState, isReliableScan, ocrSource, scanFormPage, wordSource } from "./formScanner.js";
+import { recognizeWithVision, visionEnabled } from "../../utils/visionOcr.js";
 import { pageToPng, preparePage } from "./pageImage.js";
 
 async function calculateInkRatio(buffer, leftRatio, topRatio, widthRatio, heightRatio, { masks = [], ignoreRuleLines = false } = {}) {
@@ -105,43 +106,64 @@ export function mergeApprovalMeta(items) {
 const average = (values) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : undefined);
 
 export async function readScannedPages(pages) {
-  const worker = await createOcrWorker();
+  let worker = null;
+  const getWorker = async () => { worker ||= await createOcrWorker(); return worker; };
+  let visionError = visionEnabled() ? null : undefined;
   try {
     const state = createScanState();
     const prepared = [];
+    const visionTexts = [];
     for (const buffer of pages) {
       const page = await preparePage(buffer);
       prepared.push(page);
-      await scanFormPage(ocrSource(worker, page), page, state);
+      let source = null;
+      if (visionError === null) {
+        try {
+          const result = await recognizeWithVision(await pageToPng(page));
+          visionTexts.push(result.text);
+          source = wordSource(page, result.words, getWorker);
+        } catch (error) {
+          visionError = error.message;
+          console.error("Google Cloud Vision kullanılamadı, Tesseract ile devam ediliyor:", error.message);
+        }
+      }
+      await scanFormPage(source || ocrSource(await getWorker(), page), page, state);
     }
-    await worker.setParameters({ tessedit_pageseg_mode: "11", tessedit_char_whitelist: "", preserve_interword_spaces: "1" });
+    const engine = visionTexts.length === pages.length ? "google-vision" : visionTexts.length ? "mixed" : "tesseract";
+    const reliable = isReliableScan(state);
     const texts = [];
     const confidences = [];
-    const reliable = isReliableScan(state);
-    for (const page of reliable ? prepared.slice(0, 1) : prepared) {
-      const result = await worker.recognize(await pageToPng(page));
-      texts.push(result.data.text);
-      confidences.push(result.data.confidence);
+    if (engine === "google-vision") texts.push(...visionTexts);
+    else {
+      const ocr = await getWorker();
+      await ocr.setParameters({ tessedit_pageseg_mode: "11", tessedit_char_whitelist: "", preserve_interword_spaces: "1" });
+      for (const page of reliable ? prepared.slice(0, 1) : prepared) {
+        const result = await ocr.recognize(await pageToPng(page));
+        texts.push(result.data.text);
+        confidences.push(result.data.confidence);
+      }
     }
     const fixed = state.approvals.length ? [] : await Promise.all(prepared.map(async (page, index) => analyzeApprovalRegions(await pageToPng(page), { continuationPage: index > 0 })));
     return {
       data: reliable ? state.data : parsePlainText(texts.join("\n")),
       text: [...texts, ...state.texts].join("\n"),
       meta: {
+        ocrEngine: engine,
+        ...(visionError ? { ocrFallbackReason: visionError } : {}),
         layout: reliable ? "table-cells" : "plain-text",
-        confidence: average(reliable ? state.confidences : confidences),
+        confidence: average(reliable || !confidences.length ? state.confidences : confidences),
         processedPages: pages.length,
         ...mergeApprovalMeta([...state.approvals, ...fixed]),
       },
     };
   } finally {
-    await worker.terminate();
+    if (worker) await worker.terminate();
   }
 }
 
 export class ImageOcrReader extends BaseDocumentReader {
   async read(file) {
     const { data, text, meta } = await readScannedPages([file.buffer]);
-    return { data, text, meta: { method: "tesseract-ocr", ...meta } };
+    return { data, text, meta: { method: meta.ocrEngine === "google-vision" ? "vision-ocr" : "tesseract-ocr", ...meta } };
   }
 }

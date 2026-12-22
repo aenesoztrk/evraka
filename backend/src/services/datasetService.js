@@ -75,11 +75,23 @@ function parseCsv(text) {
   return rows;
 }
 
-function fileKind(file) {
+const documentTypes = [
+  [".pdf", "application/pdf"],
+  [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  [".doc", "application/msword"],
+  [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".png", "image/png"],
+];
+
+export function documentMimeType(file) {
   const name = String(file.originalname || "").toLowerCase();
-  if (file.mimetype === "application/pdf" || name.endsWith(".pdf")) return "pdf";
+  return documentTypes.find(([extension, mime]) => file.mimetype === mime || name.endsWith(extension))?.[1];
+}
+
+export function fileKind(file) {
+  const name = String(file.originalname || "").toLowerCase();
   if (name.endsWith(".csv")) return "csv";
   if (name.endsWith(".xlsx")) return "xlsx";
+  if (documentMimeType(file)) return "document";
   return "unknown";
 }
 
@@ -97,8 +109,8 @@ async function readSpreadsheet(file, kind) {
   return table.slice(1).map((values) => recordFromRow(Object.fromEntries(headers.map((header, index) => [header, values[index] ?? ""]))));
 }
 
-async function readPdf(file) {
-  const extraction = await DocumentReaderFactory.create("application/pdf").read(file, { allowOcr: true, analyzeApprovals: false });
+async function readDocument(file, mimeType) {
+  const extraction = await DocumentReaderFactory.create(mimeType).read(file, { allowOcr: true, analyzeApprovals: false });
   return { record: recordFromExtraction(extraction.data), meta: extraction.meta || {} };
 }
 
@@ -115,8 +127,9 @@ export async function importDataset(files, importedBy) {
     const kind = fileKind(file);
     const report = { fileName: file.originalname, type: kind };
     try {
-      if (kind === "pdf") {
-        const { record, meta } = await readPdf(file);
+      if (kind === "document") {
+        const mimeType = documentMimeType(file);
+        const { record, meta } = await readDocument(file, mimeType);
         Object.assign(report, {
           method: meta.method,
           pages: meta.pages,
@@ -134,7 +147,7 @@ export async function importDataset(files, importedBy) {
         } else {
           record.sourceFile = {
             originalName: file.originalname,
-            mimeType: "application/pdf",
+            mimeType,
             size: file.size ?? file.buffer.length,
             sha256: crypto.createHash("sha256").update(file.buffer).digest("hex"),
             stored: true,
@@ -165,7 +178,7 @@ export async function importDataset(files, importedBy) {
         ].filter(Boolean).join(", ") + ".";
       } else {
         report.status = "failed";
-        report.message = "Desteklenmeyen dosya türü. XLSX, CSV veya PDF yükleyin.";
+        report.message = "Desteklenmeyen dosya türü. XLSX, CSV, PDF, Word, JPEG veya PNG yükleyin.";
       }
     } catch (error) {
       report.status = "failed";

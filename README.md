@@ -43,7 +43,7 @@ Backend ilk açılışta `ADMIN_BOOTSTRAP_EMAIL` ve `ADMIN_BOOTSTRAP_PASSWORD` t
 
 ## Final kapsamı
 
-- JPEG/PNG ve taranmış PDF için hücre tabanlı Tesseract OCR, DOC/DOCX/PDF için belge metni çıkarma
+- JPEG/PNG ve taranmış PDF için hücre tabanlı OCR (Google Cloud Vision, yedek olarak Tesseract), DOC/DOCX/PDF için belge metni çıkarma
 - OCR’ın okuyamadığı belgeler için gerekçeli yönetici onayı ve başvuru bazında Word raporu
 - Kimlik, telefon, e-posta, adres, öğretim yılı, 30 gün, staj günü, imza/kaşe ve mühendis sayısı kontrolleri
 - Veri seti ile öğrenci bilgisi karşılaştırması
@@ -66,6 +66,7 @@ Mimari ve endpoint ayrıntıları için [docs/architecture.md](docs/architecture
 
 - Belgeler proje kolaylığı için MongoDB `Buffer` alanında tutulur. Büyük ölçekli üretimde GridFS veya nesne depolama önerilir.
 - Görsel OCR dil dosyaları `npm --prefix backend run prepare:ocr` komutuyla proje içindeki `.cache/tesseract` klasörüne hazırlanır. Sunucuda bu komutu kurulumdan sonra bir kez çalıştırın.
-- Metin katmanı olmayan taranmış PDF’lerin ilk beş sayfası görsele çevrilerek Tesseract OCR ile okunur.
+- Metin katmanı olmayan taranmış PDF’lerin ilk beş sayfası görsele çevrilerek OCR ile okunur.
+- El yazısı için kökteki `.env` dosyasına `GOOGLE_VISION_API_KEY` eklenir. Anahtar tanımlıysa görsel ve taranmış belgeler Google Cloud Vision ile, değilse ya da Vision hata verirse Tesseract ile okunur. Anahtar `.env` dışında hiçbir yere yazılmamalıdır.
 - Demo için `sample-data/` içinde kurgusal örnekler vardır: geçerli PDF, taranmış görsel, el yazısı görünümlü görsel ve kaşesi eksik PDF. Öğrencisi `students.csv` içindeki Elif Şahin kaydıdır.
 - Google Form’da oturum açma zorunluluğu ve “1 yanıtla sınırla” ayarı kapalı olmalıdır.

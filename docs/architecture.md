@@ -10,7 +10,9 @@ flowchart LR
   APP --> READERS[Belge Okuyucu Fabrikası]
   READERS --> DOCX[DOC DOCX Okuyucu]
   READERS --> PDF[PDF Metin Okuyucu]
-  READERS --> OCR[Hücre Tabanlı Tesseract OCR]
+  READERS --> OCR[Hücre Tabanlı OCR]
+  OCR --> VISION[Google Cloud Vision el yazısı]
+  OCR --> TESS[Tesseract yedek]
   APP --> RULES[Doğrulama Kural Motoru]
   API --> DB[(MongoDB)]
   API --> FORM[Google Forms]
@@ -169,7 +171,9 @@ erDiagram
 
 `pageImage.js` sayfanın eğikliğini yatay izdüşümle ölçüp düzeltir, gölgeyi yerel arka plana bölerek temizler, uzun yatay/dikey çizgilerden tablo hücrelerini çıkarır. `formScanner.js` her etiketin yanındaki hücreyi ayrı okur. Güveni düşük hücreler dört farklı büyütmede yeniden okunur ve sonuçlar oylanır. Kimlik, tarih ve telefon gibi alanlarda karakter kümesi sınırlandırılır. Sağlık statüsü işaretli kutunun doluluğundan, imza ve kaşe ise ilgili hücredeki mürekkep ve metinden belirlenir.
 
-Sınırlama: Tesseract bir el yazısı modeli değildir. Düzgün el yazısında alanların çoğu okunur; bağlı veya dağınık yazıda hata artar. Bu belgeler raporda uyuşmazlık üretir ve admin belgeyi gözle inceleyip gerekçe yazarak onaylayabilir.
+`GOOGLE_VISION_API_KEY` tanımlıysa her sayfa bir kez Google Cloud Vision `DOCUMENT_TEXT_DETECTION` ile okunur. Dönen kelimeler koordinatlarına göre aynı tablo hücrelerine dağıtılır; böylece el yazısı da alan alan okunur. Vision'a ulaşılamazsa veya hata dönerse sayfa Tesseract ile okunur ve nedeni `ocrFallbackReason` alanına yazılır.
+
+Sınırlama: Tesseract bir el yazısı modeli değildir; el yazılı belgelerde hata oranı yüksektir. Okunamayan alanlar raporda uyuşmazlık üretir ve admin belgeyi gözle inceleyip gerekçe yazarak onaylayabilir.
 
 ## Güvenlik
 

@@ -39,7 +39,7 @@ export class PdfReader extends BaseDocumentReader {
       return { data: {}, text: parsed.text, meta: { ...base, method: "pdf-ocr-deferred", processedPages: 0, requiresOcr: true, approvalAnalysisAvailable: false } };
     }
     const { data, text, meta } = await readScannedPages(await renderPages(file.buffer));
-    return { data, text, meta: { ...base, method: "pdf-tesseract-ocr", ...meta } };
+    return { data, text, meta: { ...base, method: meta.ocrEngine === "google-vision" ? "pdf-vision-ocr" : "pdf-tesseract-ocr", ...meta } };
   }
 
   async #readTextLayer(buffer, text, base, analyzeApprovals) {

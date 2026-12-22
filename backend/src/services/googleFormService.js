@@ -13,13 +13,13 @@ export const mappableFields = Object.freeze([
   ["student.birthDate", "Doğum tarihi"], ["student.department", "Bölüm"], ["student.academicYear", "Öğretim yılı / yarıyıl"],
   ["student.email", "Öğrenci e-posta"], ["student.phone", "Öğrenci telefon"], ["student.address", "İkametgâh adresi"],
   ["student.previousInternshipDays", "Önceki staj günü"], ["student.healthStatus", "Sağlık yardım statüsü"],
-  ["company.name", "Kurum adı"], ["company.serviceArea", "Hizmet alanı"], ["company.address", "Kurum adresi"],
+  ["company.name", "Kurum adı"], ["company.nameAddress", "Kurum adı ve adresi (Ek-17)"], ["company.serviceArea", "Hizmet alanı"], ["company.address", "Kurum adresi"],
   ["company.email", "Kurum e-posta"], ["company.phone", "Kurum telefon"], ["company.fax", "Kurum faks"], ["company.website", "Kurum web adresi"],
   ["company.startDate", "Staj başlangıç tarihi"], ["company.endDate", "Staj bitiş tarihi"], ["company.dateRange", "Staj başlangıç – bitiş tarihleri"], ["company.internshipDays", "Staj gün sayısı"],
   ["company.employeeCount", "Çalışan sayısı"], ["company.engineerCount", "Mühendis sayısı"], ["company.engineerDepartment", "Mühendisin bölümü"],
   ["company.abroad", "Yurtdışı stajı mı"], ["company.weekendWork", "Hafta sonu çalışılıyor mu"], ["company.paid", "Ücret alıyor mu"],
   ["employer.name", "İşveren / yetkili"], ["employer.title", "Yetkili görevi"], ["employer.email", "Yetkili e-posta"], ["employer.phone", "Yetkili telefon"],
-  ["application.documentType", "Teslim edilen evrak (Ek-16)"], ["application.submissionDate", "Form teslim tarihi (gönderim günü)"],
+  ["application.documentType", "Teslim edilen evrak (Ek-16)"], ["application.submissionDate", "Form teslim tarihi (gönderim günü)"], ["application.absentDays", "Devam etmediği gün sayısı"],
 ].map(([path, label]) => Object.freeze({ path, label })));
 
 const mappablePaths = new Set(mappableFields.map((field) => field.path));
@@ -112,7 +112,7 @@ const companyContext = /firma|kurum|isletme|is ?yeri|staj (?:yapilan )?yer|sirke
 const employerContext = /isveren|yetkili|sorumlu/;
 
 const titleRules = [
-  [/basla\w*.*(?:bitis|bitme)|tarih\w* araligi/, "company.dateRange"],
+  [/devam etme|devamsiz/, "application.absentDays"], [/\badi?\b.*adres/, "company.nameAddress"], [/basla\w*.*(?:bitis|bitme)|tarih\w* araligi/, "company.dateRange"],
   [/teslim.*tarih/, "application.submissionDate"], [/teslim edilen.*(?:evrak|belge)/, "application.documentType"],
   [/dogum/, "birthDate"], [/(?:kimlik|\btc(?:kn)?\b|t\.c)/, "identityNo"], [/uyru[gk]/, "nationality"],
   [/(?:ogretim|egitim|akademik).*(?:yil|donem)|yariyil|donem/, "academicYear"],
@@ -194,6 +194,12 @@ function fieldValue(data, path) {
   }
   if (path.endsWith(".phone")) return formatPhone(getPath(data, path)) || undefined;
   if (path === "application.documentType") return "Ek-16 Staj Başvuru Formu";
+  if (path === "company.nameAddress") {
+    const name = getPath(data, "company.name");
+    const address = fieldValue(data, "company.address");
+    return [name, address].filter(Boolean).join(" - ") || undefined;
+  }
+  if (path === "application.absentDays") return getPath(data, path) ?? 0;
   if (path === "application.submissionDate") return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
   const value = getPath(data, path);
   if (value && typeof value === "object") return value.fullText || Object.values(value).filter(Boolean).join(" ");
@@ -254,13 +260,17 @@ export function buildFormBody(form, mapping, data) {
   return body;
 }
 
+export function formData(application) {
+  return { ...(application.manualData || {}), application: { absentDays: application.absentDays ?? 0 } };
+}
+
 export async function submitGoogleForm(config, application) {
   if (!validateGoogleFormUrl(config?.url)) throw new AppError("Google Form bağlantısı geçersiz.", 422);
   const mapping = normalizeMapping(config.mapping?.map?.((item) => ({ entryId: item.entryId, path: item.path, title: item.title })));
   const page = await loadFormPage(config.url);
   const form = parseGoogleForm(page.html);
   assertRequiredQuestionsMapped(form.questions, mapping);
-  const body = buildFormBody(form, mapping, application.manualData || {});
+  const body = buildFormBody(form, mapping, formData(application));
   const response = await googleFetch(page.url.replace(/\/viewform.*$/i, "/formResponse"), { method: "POST", body });
   if (isRedirect(response.status)) {
     const target = response.headers.get("location") || "";

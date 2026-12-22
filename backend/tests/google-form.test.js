@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { Application } from "../src/models/Application.js";
-import { assertRequiredQuestionsMapped, buildFormBody, findOptionWarnings, inspectGoogleForm, normalizeMapping, parseGoogleForm, submitGoogleForm, suggestField, validateGoogleFormUrl } from "../src/services/googleFormService.js";
+import { assertRequiredQuestionsMapped, buildFormBody, findOptionWarnings, formData, inspectGoogleForm, normalizeMapping, parseGoogleForm, submitGoogleForm, suggestField, validateGoogleFormUrl } from "../src/services/googleFormService.js";
 import { googleFormPage, mockGoogle } from "./helpers.js";
 
 const url = "https://docs.google.com/forms/d/e/example/viewform";
@@ -100,4 +100,21 @@ test("gerçek staj teslim formundaki soruları doldurur", () => {
   assert.match(body.get("entry.4_year"), /^20\d{2}$/);
   assert.deepEqual(findOptionWarnings(form.questions, mapping, data("Elektrik-Elektronik Mühendisliği")), []);
   assert.match(findOptionWarnings(form.questions, mapping, data("Yazılım Mühendisliği"))[0], /Bölümünüz.*Yazılım Mühendisliği/);
+});
+
+test("Ek-17 sütunlarındaki devam etmediği gün ve işletme adı-adresi forma yazılır", () => {
+  assert.equal(suggestField("Devam Etmediği Günler"), "application.absentDays");
+  assert.equal(suggestField("İşletme Adı-Adresi"), "company.nameAddress");
+  const form = {
+    questions: [
+      { entryId: "entry.1", title: "Devam Etmediği Günler", type: "short", required: true, options: [] },
+      { entryId: "entry.2", title: "İşletme Adı-Adresi", type: "paragraph", required: true, options: [] },
+    ],
+    hiddenFields: {},
+    pageCount: 1,
+  };
+  const application = { manualData: { company: { name: "Örnek Yazılım A.Ş.", address: "Kartepe / Kocaeli" } } };
+  const body = buildFormBody(form, [{ entryId: "entry.1", path: "application.absentDays" }, { entryId: "entry.2", path: "company.nameAddress" }], formData(application));
+  assert.equal(body.get("entry.1"), "0");
+  assert.equal(body.get("entry.2"), "Örnek Yazılım A.Ş. - Kartepe / Kocaeli");
 });

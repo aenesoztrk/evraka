@@ -11,7 +11,7 @@ const documentMimeTypes = new Set([
 ]);
 
 const datasetMimeTypes = new Set([
-  "application/pdf",
+  ...documentMimeTypes,
   "text/csv",
   "application/csv",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

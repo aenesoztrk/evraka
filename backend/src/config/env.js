@@ -18,6 +18,8 @@ export const env = Object.freeze({
   maxFileSizeMb: numberValue(process.env.MAX_FILE_SIZE_MB, 10),
   loginLockMinutes: numberValue(process.env.LOGIN_LOCK_MINUTES, 15),
   ocrLanguage: process.env.OCR_LANG || "tur+eng",
+  googleVisionApiKey: process.env.GOOGLE_VISION_API_KEY || "",
+  visionTimeoutMs: numberValue(process.env.VISION_TIMEOUT_MS, 30_000),
   adminEmail: process.env.ADMIN_BOOTSTRAP_EMAIL || "",
   adminPassword: process.env.ADMIN_BOOTSTRAP_PASSWORD || "",
 });

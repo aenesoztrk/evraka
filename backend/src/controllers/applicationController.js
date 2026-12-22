@@ -1,6 +1,6 @@
 import { Application } from "../models/Application.js";
 import { processDocumentUpload, refreshApplicationValidation } from "../services/documentService.js";
-import { assertRequiredQuestionsMapped, findOptionWarnings, inspectGoogleForm, mappableFields, normalizeMapping } from "../services/googleFormService.js";
+import { assertRequiredQuestionsMapped, findOptionWarnings, formData, inspectGoogleForm, mappableFields, normalizeMapping } from "../services/googleFormService.js";
 import { calculateInternshipDays } from "../utils/date.js";
 import { AppError } from "../utils/AppError.js";
 import { writeAudit } from "../utils/audit.js";
@@ -108,7 +108,7 @@ export async function saveGoogleForm(request, response) {
   application.googleForm = { url: form.url, title: form.title, mapping };
   await application.save();
   await writeAudit(request, "GOOGLE_FORM_SAVED", { entityType: "Application", entityId: application._id });
-  response.json({ success: true, data: application.googleForm, warnings: findOptionWarnings(form.questions, mapping, application.manualData || {}) });
+  response.json({ success: true, data: application.googleForm, warnings: findOptionWarnings(form.questions, mapping, formData(application)) });
 }
 
 export async function downloadDocument(request, response) {

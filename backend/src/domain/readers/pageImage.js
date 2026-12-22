@@ -2,6 +2,7 @@ import sharp from "sharp";
 
 const pageWidth = 1700;
 const darkThreshold = 170;
+const lineThreshold = 190;
 
 async function rawGrey(pipeline) {
   const { data, info } = await pipeline.greyscale().raw().toBuffer({ resolveWithObject: true });
@@ -52,7 +53,7 @@ export async function preparePage(buffer, { deskew = true } = {}) {
   if (Math.abs(angle) >= 0.15) page = await rawGrey(fromRaw(page).rotate(-angle, { background: { r: 255, g: 255, b: 255 } }));
   page.skew = angle;
   page.lines = lineMask(page);
-  page.cells = findCells(page);
+  page.cells = findCells({ ...page, lines: thicken(page.lines, page.width, page.height, 2) });
   page.lineZone = widen(page);
   return page;
 }
@@ -61,10 +62,13 @@ function lineMask({ data, width, height }) {
   const mask = new Uint8Array(width * height);
   const scan = (outer, inner, minimum, offset) => {
     for (let line = 0; line < outer; line += 1) {
+      const before = Math.max(0, line - 1);
+      const after = Math.min(outer - 1, line + 1);
       let start = -1;
       let lastDark = -1;
       for (let position = 0; position <= inner; position += 1) {
-        const dark = position < inner && data[offset(line, position)] < darkThreshold;
+        const dark = position < inner && (data[offset(line, position)] < lineThreshold
+          || data[offset(before, position)] < lineThreshold || data[offset(after, position)] < lineThreshold);
         if (dark) { if (start < 0) start = position; lastDark = position; }
         else if (start >= 0 && (position === inner || position - lastDark > 3)) {
           if (lastDark - start + 1 >= minimum) {
@@ -78,6 +82,25 @@ function lineMask({ data, width, height }) {
   scan(height, width, Math.round(width * 0.05), (line, position) => line * width + position);
   scan(width, height, Math.round(width * 0.021), (line, position) => position * width + line);
   return mask;
+}
+
+function thicken(lines, width, height, radius) {
+  const across = new Uint8Array(lines.length);
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    for (let x = 0; x < width; x += 1) {
+      if (!lines[row + x]) continue;
+      for (let shift = Math.max(0, x - radius); shift <= Math.min(width - 1, x + radius); shift += 1) across[row + shift] = 1;
+    }
+  }
+  const result = new Uint8Array(lines.length);
+  for (let x = 0; x < width; x += 1) {
+    for (let y = 0; y < height; y += 1) {
+      if (!across[y * width + x]) continue;
+      for (let shift = Math.max(0, y - radius); shift <= Math.min(height - 1, y + radius); shift += 1) result[shift * width + x] = 1;
+    }
+  }
+  return result;
 }
 
 function widen({ lines, width, height }) {
@@ -190,10 +213,11 @@ export function readCheckedBox(page, cell) {
   const visited = new Set();
   const boxes = [];
   const isDark = (x, y) => page.data[y * page.width + x] < darkThreshold;
+  const isEdge = (x, y) => page.data[y * page.width + x] < lineThreshold;
   for (let y = cell.top + 2; y < cell.bottom - 2; y += 1) {
     for (let x = cell.left + 2; x < cell.right - 2; x += 1) {
       const seed = y * page.width + x;
-      if (!isDark(x, y) || visited.has(seed)) continue;
+      if (!isEdge(x, y) || visited.has(seed)) continue;
       const stack = [seed];
       visited.add(seed);
       let left = x, right = x, top = y, bottom = y;
@@ -204,13 +228,13 @@ export function readCheckedBox(page, cell) {
         left = Math.min(left, px); right = Math.max(right, px); top = Math.min(top, py); bottom = Math.max(bottom, py);
         for (const [nx, ny] of [[px - 1, py], [px + 1, py], [px, py - 1], [px, py + 1]]) {
           const next = ny * page.width + nx;
-          if (nx <= cell.left || nx >= cell.right || ny <= cell.top || ny >= cell.bottom || visited.has(next) || !isDark(nx, ny)) continue;
+          if (nx <= cell.left || nx >= cell.right || ny <= cell.top || ny >= cell.bottom || visited.has(next) || !isEdge(nx, ny)) continue;
           visited.add(next);
           stack.push(next);
         }
       }
       const box = { left, right, top, bottom, width: right - left + 1, height: bottom - top + 1 };
-      if (box.width >= 12 && box.width <= 60 && box.height >= 12 && box.height <= 60 && box.width / box.height > 0.7 && box.width / box.height < 1.45 && hasSquareOutline(page, box, isDark)) boxes.push(box);
+      if (box.width >= 12 && box.width <= 60 && box.height >= 12 && box.height <= 60 && box.width / box.height > 0.7 && box.width / box.height < 1.45 && hasSquareOutline(page, box, isEdge)) boxes.push(box);
     }
   }
   if (boxes.length !== 6) return null;

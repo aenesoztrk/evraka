@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeRecord, recordFromExtraction } from "../src/services/datasetService.js";
+import { documentMimeType, fileKind, normalizeRecord, recordFromExtraction } from "../src/services/datasetService.js";
 import { parsePlainText, splitGluedLabels } from "../src/domain/readers/fieldParser.js";
 import { decodeFileName } from "../src/middleware/upload.js";
 
@@ -103,4 +103,13 @@ test("multer'ın bozduğu Türkçe dosya adını düzeltir", () => {
   const broken = Buffer.from("EK-16 Staj Başvuru Formu.pdf".normalize("NFD"), "utf8").toString("latin1");
   assert.equal(decodeFileName(broken), "EK-16 Staj Başvuru Formu.pdf");
   assert.equal(decodeFileName("students.csv"), "students.csv");
+});
+
+test("veri setine Ek-16 olarak PDF, Word ve görüntü dosyaları kabul edilir", () => {
+  assert.equal(fileKind({ originalname: "ornek.jpg", mimetype: "image/jpeg" }), "document");
+  assert.equal(documentMimeType({ originalname: "ornek.PNG", mimetype: "application/octet-stream" }), "image/png");
+  assert.equal(documentMimeType({ originalname: "ornek.docx", mimetype: "application/octet-stream" }), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  assert.equal(fileKind({ originalname: "liste.csv", mimetype: "text/csv" }), "csv");
+  assert.equal(fileKind({ originalname: "liste.xlsx", mimetype: "application/octet-stream" }), "xlsx");
+  assert.equal(fileKind({ originalname: "arsiv.zip", mimetype: "application/zip" }), "unknown");
 });
