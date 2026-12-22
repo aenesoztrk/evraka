@@ -107,6 +107,7 @@ function nextSection(current, labels) {
 function analyzeEmployerCell(page, cell, recognized, data) {
   const { lines } = recognized;
   const label = lines.find((line) => /imza|kase/.test(normalizeText(line.text)));
+  const labelWords = label ? label.words.filter((word) => /imza|kase|^[/|]$/.test(normalizeText(word.text))) : [];
   const contents = lines.filter((line) => line !== label && line.text.replace(/[^\p{L}\d]/gu, "").length > 1);
   const employerName = normalizeText(data.employer?.name);
   const surname = employerName.split(" ").at(-1) || "";
@@ -124,8 +125,8 @@ function analyzeEmployerCell(page, cell, recognized, data) {
     || stampContents.some((text) => normalizeText(text).split(/[^a-z0-9]+/).some((word) => companyWords.some((expected) => similarity(word, expected) >= 0.8)));
   const grow = (box) => ({ left: box.left - 6, right: box.right + 6, top: box.top - 6, bottom: box.bottom + 8 });
   const readable = stampLines.filter((line) => line.words.some((word) => word.confidence >= 75 && /[\p{L}\d]{2}/u.test(word.text)));
-  const masks = [...(label ? label.words : []), ...readable].map(grow);
-  const employerInk = inkRatio(page, cell, (label ? label.words : []).map(grow));
+  const masks = [...labelWords, ...readable].map(grow);
+  const employerInk = inkRatio(page, cell, labelWords.map(grow));
   const employerSignatureInk = inkRatio(page, cell, masks);
   return {
     employerInk, employerSignatureInk,
@@ -221,6 +222,7 @@ export function wordSource(page, words, getWorker) {
     return cache.get(cell);
   };
   return {
+    words,
     read,
     async readField(cell, spec) {
       const { text, confidence } = await read(cell);
@@ -270,9 +272,10 @@ export async function scanFormPage(source, page, state) {
       const employerBox = state.section === "employer" && index >= 2 && !state.employerBoxFound && cell.bottom - cell.top > (row[0].bottom - row[0].top) * 2;
       if ((/imza/.test(text) && /kase/.test(text)) || employerBox) { state.employerBoxFound = true; pending.push({ type: "employer", cell, result }); continue; }
       if (/imza/.test(text) || /belge uzerindeki/.test(text)) { pending.push({ type: cell.left < page.width * 0.4 ? "student" : "advisor", cell, result }); continue; }
-      const spec = isLabelColumn && row[index + 1] ? findFieldSpec(result.text, state.section) : null;
+      const valueCell = row[index + 1] || adjacentCell(page, cell);
+      const spec = isLabelColumn && valueCell ? findFieldSpec(result.text, state.section) : null;
       if (!spec) continue;
-      const field = await source.readField(row[index + 1], spec);
+      const field = await source.readField(valueCell, spec);
       if (spec.path.endsWith("address") && index === 0 && row.length === 3 && typeof field.value === "string") {
         const extra = (await read(row[2])).text.replace(/\s+/g, " ").trim();
         if (extra && !findFieldSpec(extra, state.section) && !/imza|kase/.test(normalizeText(extra))) field.value = [field.value, extra].filter(Boolean).join(" ");
@@ -305,6 +308,56 @@ export async function scanFormPage(source, page, state) {
     }
   }
   if (Object.keys(approvals.approvalRegions).length) state.approvals.push({ approvalAnalysisAvailable: true, approvalLayout: "table-cells", ...approvals });
+}
+
+function adjacentCell(page, cell) {
+  const middle = (cell.top + cell.bottom) / 2;
+  return page.cells.find((item) => item !== cell && item.left >= cell.right - 6 && item.left <= cell.right + 24 && item.top <= middle && item.bottom >= middle) || null;
+}
+
+function sectionAt(line, current) {
+  const text = normalizeText(line.text);
+  if (/staj yapilan yer/.test(text)) return "company";
+  if (/isveren veya/.test(text)) return "employer";
+  if (/ogrencinin onayi|staj danismani onayi|onemli not/.test(text)) return null;
+  return current;
+}
+
+function columnEdges(page, line) {
+  const middle = (line.top + line.bottom) / 2;
+  const rows = groupRows(page.cells).filter((row) => row.length === 4);
+  const nearest = rows.sort((first, second) => Math.abs(first[0].top - middle) - Math.abs(second[0].top - middle))[0];
+  return nearest ? [...nearest.map((item) => item.left), nearest[3].right] : null;
+}
+
+export function fillFromTextLines(state, page, words) {
+  let section = "student";
+  for (const line of cellLines(words).sort((first, second) => first.top - second.top)) {
+    section = sectionAt(line, section);
+    if (!section) break;
+    const edges = columnEdges(page, line);
+    if (!edges) continue;
+    const columns = edges.slice(0, -1).map(() => []);
+    for (const word of line.words) {
+      const center = (word.left + word.right) / 2;
+      const index = edges.findIndex((edge, position) => position < edges.length - 1 && center >= edge && center < edges[position + 1]);
+      if (index >= 0) columns[index].push(word);
+    }
+    const text = (items) => items.reduce((value, word, index) => value + (index && items[index - 1].space ? " " : "") + word.text, "").trim();
+    for (const labelIndex of [0, 2]) {
+      const label = text(columns[labelIndex]);
+      const value = text(columns[labelIndex + 1]);
+      if (!label || !value) continue;
+      const spec = findFieldSpec(label, section);
+      if (!spec || spec.type === "health" || spec.path === "student.emailPhone") continue;
+      const current = spec.path.split(".").reduce((item, key) => item?.[key], state.data);
+      if (current !== undefined && current !== "") continue;
+      const parsed = parseCellValue(value, spec.type);
+      if (parsed === "" || parsed === undefined) continue;
+      setPath(state.data, spec.path, parsed);
+      state.texts.push(`${label}\n${value}`);
+    }
+  }
 }
 
 export const createScanState = () => ({ section: "student", data: {}, texts: [], confidences: [], approvals: [], matched: 0 });

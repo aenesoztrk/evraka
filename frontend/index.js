@@ -1420,7 +1420,29 @@ document.querySelector("#register-password-confirm").addEventListener("input", e
   label.textContent = matches ? "Şifreler eşleşiyor." : "Şifreler aynı olmalıdır.";
   label.className = matches ? "password-match-success" : event.target.value ? "password-match-error" : "";
 });
-document.querySelector("#logout-button").addEventListener("click", logout);
+function closeAccountMenus(except = null) {
+  document.querySelectorAll(".account-menu").forEach(menu => {
+    if (menu === except) return;
+    menu.hidden = true;
+    menu.parentElement.querySelector("[data-account-menu]")?.setAttribute("aria-expanded", "false");
+  });
+}
+
+document.addEventListener("click", event => {
+  const toggle = event.target.closest("[data-account-menu]");
+  if (toggle) {
+    const menu = toggle.parentElement.querySelector(".account-menu");
+    closeAccountMenus(menu);
+    menu.hidden = !menu.hidden;
+    toggle.setAttribute("aria-expanded", String(!menu.hidden));
+    if (!menu.hidden) menu.querySelector("button")?.focus();
+    return;
+  }
+  if (event.target.closest("[data-logout]")) { closeAccountMenus(); logout(); return; }
+  if (!event.target.closest(".account-menu")) closeAccountMenus();
+  else if (event.target.closest("[data-nav]")) closeAccountMenus();
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape") closeAccountMenus(); });
 document.querySelector("#dashboard-menu").addEventListener("click", () => document.querySelector("#app-sidebar").classList.add("open"));
 document.querySelector("#sidebar-close").addEventListener("click", () => document.querySelector("#app-sidebar").classList.remove("open"));
 
