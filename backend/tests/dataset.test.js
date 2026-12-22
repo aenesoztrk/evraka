@@ -113,3 +113,19 @@ test("veri setine Ek-16 olarak PDF, Word ve görüntü dosyaları kabul edilir",
   assert.equal(fileKind({ originalname: "liste.xlsx", mimetype: "application/octet-stream" }), "xlsx");
   assert.equal(fileKind({ originalname: "arsiv.zip", mimetype: "application/zip" }), "unknown");
 });
+
+test("elle eklenen veri seti kaydı normalize edilir ve zorunlu alanlar denetlenir", async () => {
+  const { datasetRecordInput } = await import("../src/controllers/adminManagementController.js");
+  const record = datasetRecordInput({ name: " Ece Yılmaz ", studentNo: " 240229001 ", identityNo: "123 456 789 01", phone: "0532 111 22 33", healthStatus: "2", email: "", birthDate: "01.02.2004", unknown: "x" });
+  assert.equal(record.name, "Ece Yılmaz");
+  assert.equal(record.studentNo, "240229001");
+  assert.equal(record.identityNo, "12345678901");
+  assert.equal(record.phone, "+905321112233");
+  assert.equal(record.healthStatus, 2);
+  assert.equal(record.email, undefined);
+  assert.equal(record.unknown, undefined);
+  assert.equal(record.birthDate.toISOString().slice(0, 10), "2004-02-01");
+  assert.throws(() => datasetRecordInput({ name: "Ad" }), /Öğrenci no ve ad soyad zorunludur/);
+  assert.throws(() => datasetRecordInput({ name: "Ad", studentNo: "1", identityNo: "123" }), /11 haneli/);
+  assert.throws(() => datasetRecordInput({ name: "Ad", studentNo: "1", healthStatus: 9 }), /1 ile 6/);
+});

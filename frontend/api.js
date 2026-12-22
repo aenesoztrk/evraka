@@ -81,6 +81,13 @@
     applicationReport: (id) => request(`/admin/applications/${id}/report`),
     generateEk17: (data) => request("/admin/ek17", json("POST", data)),
     deleteApplication: (id) => request(`/admin/applications/${id}`, { method: "DELETE" }),
+    datasetRecordSearch: (query = "") => request(`/admin/dataset-records${query ? `?${query}` : ""}`),
+    createDatasetRecord: (data) => request("/admin/dataset-records", json("POST", data)),
+    updateDatasetRecord: (id, data) => request(`/admin/dataset-records/${encodeURIComponent(id)}`, json("PATCH", data)),
+    deleteDatasetRecord: (id) => request(`/admin/dataset-records/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    adminUsers: (query = "") => request(`/admin/users${query ? `?${query}` : ""}`),
+    unlockUser: (id) => request(`/admin/users/${encodeURIComponent(id)}/unlock`, json("POST", {})),
+    auditLogs: (query = "") => request(`/admin/audit-logs${query ? `?${query}` : ""}`),
     exportApplications: (query = "") => request(`/admin/applications/export.csv${query ? `?${query}` : ""}`),
     request,
   };

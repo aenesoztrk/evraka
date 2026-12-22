@@ -15,7 +15,15 @@ export async function login(request, response) {
     await writeAudit(request, "AUTH_LOGIN", { actor: result.user._id, entityType: "User", entityId: result.user._id });
     response.json({ success: true, data: result });
   } catch (error) {
-    await writeAudit(request, "AUTH_LOGIN_FAILED", { success: false, metadata: { identifier: request.body.identifier } });
+    const { userId, ...details } = error.details || {};
+    const justLocked = error.statusCode === 423 && /kilitlendi/.test(error.message);
+    await writeAudit(request, justLocked ? "AUTH_ACCOUNT_LOCKED" : "AUTH_LOGIN_FAILED", {
+      success: false,
+      entityType: userId ? "User" : undefined,
+      entityId: userId,
+      metadata: { identifier: request.body.identifier, reason: error.message },
+    });
+    if (error.details) error.details = Object.keys(details).length ? details : undefined;
     throw error;
   }
 }

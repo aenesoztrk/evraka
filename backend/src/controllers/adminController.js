@@ -36,6 +36,12 @@ function applicationFilter(query) {
     const search = turkishSearchRegex(query.search);
     filter.$or = [{ "manualData.student.name": search }, { "manualData.student.studentNo": search }];
   }
+  if (query.academicYear) filter["manualData.student.academicYear"] = turkishSearchRegex(query.academicYear);
+  if (query.readiness === "1") filter.readiness = true;
+  if (query.readiness === "0") filter.readiness = { $ne: true };
+  if (query.method === "vision") filter["extractionMeta.method"] = /vision-ocr$/;
+  if (query.method === "tesseract") filter["extractionMeta.method"] = /tesseract-ocr$/;
+  if (query.method === "text") filter["extractionMeta.method"] = { $in: ["pdf-text", "pdf-text-visual-approval", "docx-table-parser", "legacy-doc-parser"] };
   return filter;
 }
 
@@ -113,7 +119,7 @@ export async function datasetHistory(_request, response) {
 
 export async function datasetBatchRecords(request, response) {
   const records = await DatasetRecord.find({ importBatch: request.params.batch })
-    .select("studentNo name department academicYear email createdAt sourceFile.originalName sourceFile.mimeType sourceFile.size sourceFile.sha256 sourceFile.stored")
+    .select("-sourceFile.data")
     .sort({ studentNo: 1 });
   if (!records.length) throw new AppError("Veri seti aktarımı bulunamadı.", 404);
   response.json({ success: true, data: records });
